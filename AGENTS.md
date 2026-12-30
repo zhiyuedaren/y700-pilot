@@ -7,7 +7,8 @@
 
 1. **ZUI 桌面与投屏神圣不可侵犯**：
    - 本项目 App 的 Manifest **严禁声明 `android.intent.category.HOME` 或 `SECONDARY_HOME`**；App 只是带普通 `LAUNCHER` 入口的配置应用。
-   - **严禁** `pm disable` / `pm disable-user` `com.zui.launcher` 或 ZUI 投屏相关组件（如 SystemUI `ProjectionService` 也不得由本项目去禁用）。若发现旧项目遗留禁用了 `com.zui.launcher`，在本项目验收原生基线时**应当恢复 `pm enable`**（需先向用户确认并执行基线步骤）。
+   - **严禁** `pm disable` / `pm disable-user` `com.zui.launcher` 或 ZUI 投屏相关组件（如 SystemUI `ProjectionService` 也不得由本项目去禁用）。
+   - **设备现状（2026-12-30 用户确认）**：平板已由用户重刷全新系统，旧项目 App、守护、系统禁用项与残留锁**全部不存在**。不要按旧项目记录去执行旧包清理、旧锁清理或恢复 `pm enable`；只需保证 Pilot 自身永不改这些系统项。
    - **严禁**把 `com.y700.pilot` 设为默认 HOME 或修改 HOME role 持有者；HOME role 必须属于 `com.zui.launcher`。
    - **严禁**写 `zui_dp_display_pc_mode`、`projection_mode_last_value` 等投屏模式键值；严禁调用 `setWindowingMode` / `applyTransaction` 干预窗口拓扑；严禁 `wm size` / `wm density` 改主屏参数。
 2. **职责边界**：
@@ -17,10 +18,11 @@
 3. **只保留一个遥控节点 grab 者**：
    - 同一时刻，小米遥控器物理 evdev 节点只能有**一个**守护 grab。部署/启动 Pilot 守护前，必须检查并停止旧项目守护（`com.y700.desk` 的 `HomeKeyDaemon` 等）；若发现老 `Injector` / `com.y700.probe` / `y700ext` 复活，停止并报告用户（**绝不主动重装它们**）。
    - `EVIOCGRAB` 失败或读取异常退出时，必须立即 `Os.close(fd)` 并退出 grab 线程，**绝不降级成“只读旁路监听”**（否则遥控器双触发或吞死）。
-4. **音量/电源行为不劫持**：
+4. **本期仅做小米遥控器，完全不考虑手柄**：守护只扫描并 grab 小米遥控器节点；**不读取、不 grab、不注入适配手柄**（App 设置页也只需遥控器 D-pad/触屏操作，无需专门的手柄适配逻辑）。
+5. **音量/电源行为不劫持**：
    - 由于节点级 grab 会拦下遥控器所有键，守护对音量±、静音、电源键必须**原样定向无关地重新注入**（`setDisplayId` 不设置，走系统全局默认路由，保留 down/up/连发语义），确保手感和原生一致。
    - 语音键默认不触发系统助手（本地消费留空），后续是否开放快捷键由用户拍板。
-5. **不改默认输入法，不破坏 `FLAG_SECURE`，不做无记录的系统改动**。所有涉及系统设置的基线恢复（如导航模式、被禁用的系统组件）必须先记录当前值、可逆恢复。
+6. **不改默认输入法，不破坏 `FLAG_SECURE`，不做无记录的系统改动**。所有涉及系统设置的基线恢复（如导航模式、被禁用的系统组件）必须先记录当前值、可逆恢复。
 
 ## 2. 项目身份与目录约定
 

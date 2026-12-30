@@ -17,7 +17,7 @@
 | 桌面 | 原生使用 ZUI 平板桌面与外屏桌面 | 声明 `HOME`/`SECONDARY_HOME`、禁用 ZUI launcher、画自己的桌面 |
 | 投屏 | 被动感知“当前有没有物理外接逻辑屏”以决定能否切去外屏 | 切镜像/扩展、写 `pc_mode`、拦截 HDMI、创建 VD、投送画面 |
 | 遥控器路由 | grab 小米遥控节点；主屏/外屏目标切换；按键定向注入目标屏 | 改蓝牙协议、全局断蓝牙改键位、监听但不独占节点 |
-| 模拟鼠标 | 方向移动光标、OK 点击/长按拖动锁、`≡` 滚动锁/横滑、按 App 记忆、TV/非 TV 自动默认 | 手柄模拟鼠标（留后续）、改系统指针设置 |
+| 模拟鼠标 | 方向移动光标、OK 点击/长按拖动锁、`≡` 滚动锁/横滑、按 App 记忆、TV/非 TV 自动默认 | **手柄（本期完全不考虑）**、改系统指针设置 |
 | 视觉反馈 | 右上角双形态小图标（原生遥控 / 鼠标组合图标）、自绘三态光标；图标样式/透明度/大小可配 | 底部情境提示长条（那是自家桌面 UI，不再做）、大悬浮窗 HUD |
 | 快捷键 | 长按 `≡` 切目标屏、长按 `‹` 0.6s 切模式为基础默认，映射可在 App 配置 | 劫持电源/音量、语音键默认留空（后续可配置） |
 
@@ -79,9 +79,9 @@
 | `≡` 短按（127） | `KEYCODE_MENU` 定向注入目标屏 | 切换滚动锁定 | 退出滚动锁定 | 忽略（防拖半截误切） |
 | `≡` 长按（0.52s） | **切换操控目标屏（平板 ↔ 外屏）** | 同左（先安全复位鼠标子态） | 同左 | 同左（先安全 UP） |
 | 房子短按（102/172） | 回目标屏桌面（具体注入路径见 §4.5-3 实测） | 同左（先复位鼠标子态） | 同左 | 同左（先安全 UP） |
-| 房子长按 | 预留可配置（默认无动作/同短按，避免误触旧任务栏） | 同左 | 同左 | 同左 |
+| 房子长按 | 默认留空（预留可配置快捷键） | 同左 | 同左 | 同左 |
 | 音量± / 静音 / 电源 | **原样注入，不设 `displayId`，走系统全局默认** | 同左 | 同左 | 同左 |
-| 语音键（63） | 默认本地消费留空（不弹助手，后续可配） | 同左 | 同左 | 同左 |
+| 语音键（63） | 默认留空预留（本地消费，不弹系统助手，开放进快捷键配置候选） | 同左 | 同左 | 同左 |
 
 ## 6. 配置与数据协议（解决多进程读写竞争）
 
@@ -96,7 +96,7 @@
 | --- | --- | --- |
 | `route_enabled` | `true` | 总开关。`false` 时守护关闭所有 grab fd（释放内核独占）、复位触点与定时器、隐藏角标与光标，进程保留待命低频读配置；切回 `true` 重新扫描 grab |
 | `target_policy` | `manual` | `manual` / `follow_touch` |
-| `pointer_default_mode` | `auto` | `auto`（Leanback TV 原生、普通 App 鼠标）/ `all_native` / `all_pointer` |
+| `pointer_default_mode` | `auto`（用户已拍板 A） | `auto`（Leanback TV 原生、普通 App 鼠标）/ `all_native` / `all_pointer` |
 | `pointer_extra_native_pkgs` | `""` | 用户额外指定的强制原生包名（逗号分隔）。代码内建强制原生：`com.zui.launcher`、`com.zui.desktoplauncher`、`com.android.systemui`（前缀）、`com.y700.pilot`（自家设置页默认原生 D-pad 导航） |
 | `back_long_action` | `TOGGLE_POINTER` | `TOGGLE_POINTER` / `NONE`（预留 `TOGGLE_TARGET` 等可配置快捷键） |
 | `menu_long_action` | `SWITCH_TARGET` | `SWITCH_TARGET` / `NONE` |
@@ -107,7 +107,7 @@
 | `badge_enabled` | `true` | 是否显示右上角模式角标 |
 | `badge_opacity` | `0.92` | 0.2~1.0，`Transaction.setAlpha` 直接调，不重绘位图 |
 | `badge_scale` | `1.0` | 0.7~1.5 缩放系数（基准位图 112px，物理像素按目标屏尺寸缩放） |
-| `badge_visibility` | `remote_active` 或 `always` | **待设计阶段与用户拍板默认值**：`always`=常显当前目标屏模式图标（触屏时可调暗）；`remote_active`=仅遥控活跃时显示、触屏隐藏（旧行为） |
+| `badge_visibility` | `always`（用户已拍板 A：常显） | `always`=路由开启时常显当前目标屏模式图标（角标位置即操控目标屏，所见即所得） |
 
 ### 6.2 每 App 模式覆盖：`files/modes/<包名>` 小文件
 - 目录：`/data/user/0/com.y700.pilot/files/modes/`。
@@ -116,22 +116,42 @@
 - 守护长按 `‹` 写入逻辑与旧版一致：若切换结果等于当前自动默认值 → 删除该文件（回归自动默认）；否则写 `pointer` 或 `native` 文件并 `chown` 为 App uid（方便 App 直接读取展示，App 本身读自己的 files 目录无需 chown 也能读，chown 保持整洁一致）。
 - 迁移旧记忆：如用户需要，可在首次启动时提供“从旧 y700-desk 导入 `pointer_apps.txt`”按钮（可选，不默认自动导）。
 
-## 7. 守护生命周期与保活策略
+### 6.3 守护 → App 运行状态回执：`files/daemon_status.properties`
+- 方向严格单向：**`config.properties` 只能由 App 写、守护读；`daemon_status.properties` 只能由守护写、App 读**。App 看守护真实状态不靠“猜”，也不靠 SharedPreferences。
+- 守护在状态变化时立即写、平稳期每 1s 刷新一次 `heartbeat_ms`（原子 tmp+rename 写入 App `files/` 目录）。
+- 字段（草案）：`pid`、`stamp`（APK `sourceDir.lastModified()`）、`heartbeat_ms`、`grab_state`（`GRABBED` / `STANDBY_OFF` / `REMOTE_DISCONNECTED` / `GRAB_FAILED`）、`grab_node`（如 `/dev/input/event10`）、`route_enabled_applied`（守护实际生效的总开关值）、`target_display_id`、`target_pkg`、`pointer_mode`（`native` / `pointer`）、`last_error`。
+- App 判定守护健康：读 `daemon_status.properties` 看 `heartbeat_ms` 距当前 < 3s 且 `stamp` 等于当前 APK mtime；不依赖 App 有 root 去读 `/proc`。
 
-- **启动入口**：
-  1. App 启动/回前台时，若 `route_enabled=true` 或用户开启了「保持守护运行」，通过 `RootExec` 检查 `PilotDaemon` 存活与 stamp，缺失则按 `HomeKeyMonitor` 已验证模板 `setsid nohup app_process` 拉起。
-  2. 若 `route_enabled=false`，App 可让用户选择「仅释放路由（守护待命）」或「彻底停止守护进程」。日常建议总开关只做“释放 grab 待命”，恢复最快（500ms 内）。
-- **开机自启（可选开关，不默认偷装）**：因为 Pilot 不是 HOME，重启后系统不会拉起 App。若用户开启「开机自动运行守护」，App 通过 root 写一个极简脚本到 `/data/adb/service.d/y700-pilot.sh`（KernelSU 开机 late_start 执行目录，落地前真机确认目录存在且被执行），脚本内完成 stale 锁检查与 `app_process` 拉起；关闭开关时删除该脚本并停止守护。
-- **升级自更新**：stamp 记录 `sourceDir.lastModified()`。App 每次启动比对当前守护 stamp，不一致则走“先停旧守护并确认退出 → 清锁 → 起新守护”流程。
-- **Root 未授权时的体验**：App 明确显示“未获得 Root 授权，守护无法启动”，给出 KernelSU 管理器操作说明（打开管理器 → 超级用户 → 找到 y700-pilot → 开启 → 回 App 点重试）；不弹无意义的死循环 `su` 申请。
+## 7. 守护生命周期与开关层级
 
-## 8. 视觉与 UI 基调（留给设计阶段细化）
+### 7.1 先分清三层状态（架构原型核心概念）
+1. **守护进程是否存在**（`PilotDaemon` 进程活着 / 已退出）：由 App 用 root `app_process` 拉起或停止，独立于 App UI 存活。
+2. **遥控器路由是否开启**（`route_enabled=true/false`）：在守护进程内生效。开启 = 持有 `EVIOCGRAB` 并路由按键/鼠标/画角标；关闭 = 释放全部 grab fd、清理输入状态、隐藏角标光标，守护进程低功耗待命。
+3. **当前输入模式**（`native` 原生 / `pointer` 鼠标）：仅在 `route_enabled=true` 时有意义，按目标屏前台包判定（`auto` 默认 + `modes/<pkg>` 覆盖 + 长按 `‹` 切换），右上角常显角标用两种图形区分。
+
+### 7.2 为什么“路由关”与“停止守护进程”要分开
+- **路由开关 OFF（推荐默认动作）**：守护进程**保留待命但不持有任何 grab fd**——遥控器 100% 走原生输入链路，屏幕上无角标无光标（完全无 Pilot 痕迹）；再次拨回 ON 时 0.5s 内重新 grab，不用重新走 root 拉进程。
+- **停止守护进程（维护操作，放在维护页）**：杀掉 `PilotDaemon` 进程并清锁。用于升级 APK 换版本、用户想彻底让守护从内存消失，或排查守护异常。重启守护需 App 有 root 权限重新执行 `app_process` 拉起。
+
+### 7.3 拉起、升级、自启与异常保护
+- **启动入口**：App 启动/回前台时若 `route_enabled=true` 或守护应运行，检查 `daemon_status.properties` 心跳与 `stamp`；缺失或过期则按 `HomeKeyMonitor` 已验证模板 `setsid nohup app_process` 拉起。
+- **开机自启（可选开关，默认关）**：Pilot 不是 HOME，重启后系统不会拉起 App。用户开启后 App 用 root 写 `/data/adb/service.d/y700-pilot.sh`（落地前确认新系统 KernelSU 的 `service.d` 目录存在且执行）拉起守护；关闭开关时删脚本并优雅停止守护。
+- **升级自更新**：APK 更新后 `sourceDir.lastModified()` 改变 → App 发现 stamp 不一致 → 先优雅停旧守护并确认退出、锁释放 → 再拉起新守护。绝不在 `force-stop` 后延迟按 pidfile 盲杀。
+- **Root 未授权时的体验**：App 明确显示“未获得 Root 授权，守护无法启动”，提示去 KernelSU 管理器给 `com.y700.pilot` 开超级用户开关后回 App 重试。
+
+## 8. 视觉与 UI 基调（留给 UI 设计阶段细化）
 - 沿用用户此前拍板的白蓝审美：浅色 `#2B6BFF` 主色白蓝清透，深色午夜海军蓝 `#5EA2FF`；原生图标保持白线遥控器，鼠标态沿用“白实心小遥控（-12°）+ 白箭头蓝描边叠放”组合图标（已有实拍认可基础）。
-- 右上角角标视觉本身与旧版保持连续，新增透明度/缩放由 `Transaction.setAlpha` 与位图重绘缓存控制。
-- App 内页面所有设置项支持触屏与遥控器 D-pad 焦点导航（自绘或标准 View 焦点均可，但注意自家设置页根容器避免 `focusable=true` 触发 ZUI 黑纱变暗——App 内可直接 `setFocusable(false)` 自绘或验证标准控件），同时支持手柄基本方向/OK。
+- 右上角角标在 `route_enabled=true` 时常显在 `targetDisplayId` 右上角；透明度通过 `Transaction.setAlpha` 调节，不频繁重绘位图；缩放或样式改变时才重绘缓存位图。
+- App 设置页支持触屏与**小米遥控器** D-pad 焦点导航（自家设置页根容器注意 `setFocusable(false)` 防 ZUI 焦点黑纱变暗，焦点由 App 自绘/管理）。**不针对手柄做任何适配**。
 
-## 9. 待用户在“设计阶段”拍板的问题清单（先不用现在回答）
-1. 右上角角标默认**常显**（随时知道当前模式）还是**仅遥控器操作时显示、触屏隐藏**（旧行为）？我倾向默认常显或常显+透明度调低，因为你这次明确说它是“当前模式提醒”。
-2. 目标屏切换快捷键维持 **长按 `≡`**，还是把房子长按/语音键开放做更多自定义？
-3. 鼠标默认规则维持旧版已验证的 **TV（Leanback）默认原生、普通 App 默认鼠标**，还是新项目默认全原生、手动切？
-4. 是否需要把「房子键回目标屏主页」做成固定行为，房子长按留给“切目标屏”备选？
+## 9. 已拍板结论（2026-12-30 用户确认）
+1. 角标默认**常显**当前目标屏的模式图标（选项 A），作为模式与操控位置提醒。
+2. 鼠标默认规则用 **`auto`**（选项 A）：TV（Leanback）默认原生、普通 App 默认模拟鼠标；`com.zui.launcher`、SystemUI、Pilot 自家设置页强制原生。
+3. 房子键：**短按 = 回当前目标屏主页**（`KEYCODE_HOME` 定向注入优先，M1 实测验证）；**房子长按默认留空、语音键默认留空**，二者均作为 App 里可配置的预留快捷键。
+4. **本期仅做小米遥控器**，手柄完全不考虑（不监听、不拦截、不模拟、不做手柄 UI 提示）。
+5. **平板已由用户刷成全新系统**：旧项目包、守护、系统禁用项均已清空，不做旧基线清理或检查；M0 无需碰旧配置。
+
+## 10. 架构原型评审点（随 `ui/architecture.html` 提交用户确认）
+1. 路由总开关 `route_enabled` 关闭时，右上角角标与光标**一并隐藏**（屏幕完全干净、等同原生未装 Pilot），重新开启后再按当前模式显示——是否符合你的设想？
+2. 路由总开关 OFF 默认采用**守护进程保留待命（释放 grab）**，而不是立刻杀掉进程；“彻底停止守护进程”作为维护页独立按钮——是否符合你的设想？
+3. 守护进程重启后 `targetDisplayId` 默认回到**平板屏 `0`**（不记住上次目标屏，保证每次重启后行为可预期），长按 `≡` 再切外屏——是否符合你的设想？

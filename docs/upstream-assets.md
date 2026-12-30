@@ -26,12 +26,8 @@
 5. `PowerMonitor`（旁路充电/功耗属于桌面/游戏工具功能，不进 Pilot 核心边界；若未来用户要加再单独立项讨论）。
 6. `DeskA11yService` 与无障碍悬浮窗方案：Pilot 角标和光标用守护 `SurfaceControl` 已完全够用，**不依赖无障碍服务**，少一层系统限制与被 `force-stop` 清空的风险。
 
-## 4. 旧项目留在设备上的运行痕迹（Pilot 上机前基线处理项）
+## 4. 旧项目设备残留记录（仅历史归档，禁止据此对新系统执行清理）
 
-以下为旧仓库 `AGENTS.md` 与历史记录中记录的设备状态，**必须在 M0 基线阶段通过只读命令逐项核实后再处理**（不凭历史记录盲目执行）：
+> **2026-12-30 用户确认：平板已重新刷机，旧系统数据与所有旧项目包/守护/禁用项均已清空。** 以下记录仅供理解历史踩坑，**不要在当前新系统上运行 `pm enable`、删旧锁、停旧进程或改导航键等“基线恢复”操作**。新系统只需正常授权 Root、连接小米遥控器即可测试 Pilot。
 
-1. `com.zui.launcher` 曾被 `pm disable-user --user 0` → 需恢复 `pm enable com.zui.launcher` 并确认 HOME role holder 是 `com.zui.launcher`。
-2. `com.y700.desk` 可能被设为 HOME，并运行 `HomeKeyDaemon` / `MonitorDaemon` → 先停止并退出其守护（删 `/data/local/tmp/.y700_desk_home_mon.lock` 等触发其优雅退出），卸载或停用 `com.y700.desk`（需用户拍板是卸载还是保留包但不运行）；绝不允许它的守护与 `PilotDaemon` 同时 grab 遥控节点。
-3. 导航模式曾被改为虚拟键（`navigation_mode=0` / `launcher_navigation_mode=0`）→ 询问用户是否恢复手势 `2`（原生 ZUI 下 Quickstep 需要 `com.zui.launcher` 启用）。
-4. SystemUI `ProjectionService` 组件曾被长期 disable（为排查插外屏内置屏闪屏）→ 属于历史遗留实验改动，向用户说明并由用户决定是否在“纯原生基线”中恢复（恢复可能带回之前排查过的孤儿 3s 定时器闪屏变量，需如实告知，不隐瞒）。
-5. `/data/local/tmp/` 残留 `.y700_desk_*` 锁/pid/stamp/脚本、`stay_on_while_plugged_in` 等历史设置 → 只读检查并清理确认无用的残留（不动用户自己的文件）。
+历史旧机曾存在：禁用 `com.zui.launcher`、HOME 设为 `com.y700.desk`、`HomeKeyDaemon`/`MonitorDaemon` 常驻 grab 遥控器、虚拟键导航替换手势、SystemUI `ProjectionService` 被禁用、`.y700_desk_*` 锁残留。以上在新刷机系统上均已不存在。

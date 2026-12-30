@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>y700-pilot 架构原型 v0.1 — App 与守护配合 · 路由开关动作</title>
+<style>
+  :root{
+    --blue:#2B6BFF; --blue-soft:#EEF4FF; --blue-mid:#C9DAFF; --blue-deep:#1A47B8;
+    --ink:#16233B; --sub:#5A6B87; --muted:#8492A8; --line:#E4EAF4;
+    --bg:#F5F8FD; --card:#FFFFFF;
+    --green:#0D9488; --green-bg:#ECFDF9; --green-line:#BCEFE7;
+    --amber:#D97706; --amber-bg:#FFF8EB; --amber-line:#FCE3B5;
+    --red:#DC2626; --red-bg:#FEF2F2; --slate:#475569; --slate-bg:#F1F5F9;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;line-height:1.62;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1440px;margin:0 auto;padding:36px 36px 64px}
+  code,.mono{font-family:"Cascadia Code",Consolas,"Courier New",monospace;font-size:.9em}
+  .inline-code{background:#F0F4FA;border:1px solid #E1E8F3;padding:1px 6px;border-radius:6px;color:#234A9F}
+
+  /* Header */
+  .hero{background:linear-gradient(135deg,#1D4ED8 0%,#2B6BFF 55%,#4E8DFF 100%);color:#fff;border-radius:24px;padding:32px 36px;box-shadow:0 18px 40px rgba(43,107,255,.18);position:relative;overflow:hidden}
+  .hero:after{content:"";position:absolute;right:-80px;top:-110px;width:380px;height:380px;border-radius:50%;background:rgba(255,255,255,.08)}
+  .eyebrow{display:flex;align-items:center;gap:10px;font-size:13px;letter-spacing:.5px;opacity:.95;margin-bottom:10px;position:relative;z-index:1}
+  .tag-dark{background:rgba(10,30,80,.25);border:1px solid rgba(255,255,255,.28);padding:3px 11px;border-radius:999px;font-size:12px}
+  .hero h1{margin:0 0 10px;font-size:32px;line-height:1.3;font-weight:800;letter-spacing:-.5px;position:relative;z-index:1}
+  .hero p{margin:0;font-size:16px;max-width:980px;color:#E8F0FF;position:relative;z-index:1}
+  .chips{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px;position:relative;z-index:1}
+  .chip{background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.26);color:#fff;padding:6px 13px;border-radius:10px;font-size:13px;font-weight:600}
+
+  /* Sections */
+  section{margin-top:34px}
+  .sec-head{display:flex;align-items:baseline;gap:12px;margin-bottom:16px}
+  .sec-num{background:var(--blue);color:#fff;font-weight:700;font-size:13px;border-radius:8px;padding:3px 9px}
+  .sec-head h2{margin:0;font-size:23px;font-weight:800;letter-spacing:-.3px}
+  .sec-desc{margin:0 0 16px;color:var(--sub);font-size:14px}
+
+  .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px;box-shadow:0 4px 16px rgba(20,40,80,.035)}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  .grid2{display:grid;grid-template-columns:1.06fr .94fr;gap:18px}
+  .grid2-even{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+
+  .pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700}
+  .pill-blue{background:var(--blue-soft);color:var(--blue)}
+  .pill-green{background:var(--green-bg);color:var(--green);border:1px solid var(--green-line)}
+  .pill-gray{background:var(--slate-bg);color:var(--slate)}
+  .pill-amber{background:var(--amber-bg);color:var(--amber);border:1px solid var(--amber-line)}
+
+  .state-card{border-top:4px solid var(--blue)}
+  .state-card.c2{border-top-color:#6366F1}
+  .state-card.c3{border-top-color:var(--green)}
+  .state-card h3{margin:0 0 6px;font-size:18px}
+  .state-card .kicker{font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}
+  .kv{margin:10px 0 0;padding:0;list-style:none;font-size:13.5px;color:var(--sub)}
+  .kv li{padding:5px 0;border-top:1px dashed var(--line)}
+  .kv li:first-child{border-top:0}
+  .kv b{color:var(--ink)}
+  .banner{margin-top:14px;background:var(--blue-soft);border:1px solid var(--blue-mid);color:#1F4BC4;border-radius:14px;padding:12px 18px;font-size:14.5px;font-weight:600}
+
+  /* Architecture diagram */
+  .arch-shell{background:#fff;border:1px solid var(--line);border-radius:20px;padding:22px;overflow-x:auto}
+  .arch-grid{display:grid;grid-template-columns:232px 38px 278px 38px 326px 38px 1fr;gap:0;min-width:1280px;align-items:stretch}
+  .lane{background:#FAFCFF;border:1.5px solid var(--line);border-radius:16px;padding:15px;display:flex;flex-direction:column;gap:10px}
+  .lane.hw{background:#F4F8FF;border-color:#BFD3FF}
+  .lane.daemon{background:#F3F7FF;border-color:#8EB4FF;box-shadow:0 8px 24px rgba(43,107,255,.09)}
+  .lane-title{font-weight:800;font-size:16px;display:flex;align-items:center;justify-content:space-between;gap:6px}
+  .lane-sub{font-size:12px;color:var(--sub);margin-top:-6px}
+  .mod{background:#fff;border:1px solid #E2EAF7;border-radius:11px;padding:9px 11px;font-size:12.8px}
+  .mod b{display:block;font-size:13px;color:var(--ink);margin-bottom:2px}
+  .mod span{color:var(--sub)}
+  .mod.highlight{border-color:#9DBBFF;background:#F7FAFF}
+  .arrow-col{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:12px;padding:6px 2px}
+  .arr-box{width:100%;text-align:center;font-size:10.5px;line-height:1.3;color:var(--blue-deep);font-weight:700}
+  .arr-line{position:relative;height:2px;background:var(--blue);width:32px;margin:4px auto}
+  .arr-line:after{content:"";position:absolute;right:-1px;top:-4px;border-left:8px solid var(--blue);border-top:5px solid transparent;border-bottom:5px solid transparent}
+  .arr-line.rev:after{display:none}
+  .arr-line.rev:before{content:"";position:absolute;left:-1px;top:-4px;border-right:8px solid var(--blue);border-top:5px solid transparent;border-bottom:5px solid transparent}
+  .arr-line.both:before,.arr-line.both:after{content:"";position:absolute;top:-4px;width:0;height:0;border-top:5px solid transparent;border-bottom:5px solid transparent}
+  .arr-line.both:before{left:-1px;border-right:8px solid var(--blue)}
+  .arr-line.both:after{right:-1px;border-left:8px solid var(--blue)}
+
+  .chan-list{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px}
+  .chan{background:#F8FAFF;border:1px solid var(--line);border-radius:12px;padding:10px 13px;font-size:13px;color:var(--sub)}
+  .chan b{color:var(--blue-deep);margin-right:5px}
+
+  /* Steps */
+  .steps{list-style:none;padding:0;margin:0;counter-reset:st}
+  .steps li{position:relative;padding:0 0 15px 40px;counter-increment:st}
+  .steps li:last-child{padding-bottom:0}
+  .steps li:before{content:counter(st);position:absolute;left:0;top:1px;width:26px;height:26px;border-radius:8px;background:var(--blue);color:#fff;font-weight:800;font-size:13px;display:flex;align-items:center;justify-content:center}
+  .steps.off li:before{background:#475569}
+  .steps li b{font-size:14.5px}
+  .steps li p{margin:2px 0 0;color:var(--sub);font-size:13.3px}
+
+  .flow-box{background:#0F1E3D;color:#E6EEFF;border-radius:14px;padding:16px 18px;font-size:13px;line-height:1.75}
+  .flow-box .fb-title{color:#8FB6FF;font-weight:800;font-size:13px;margin-bottom:6px;letter-spacing:.4px}
+  .flow-branch{margin-top:9px;padding-top:9px;border-top:1px solid rgba(255,255,255,.13)}
+  .flow-branch b{color:#fff}
+  .flow-branch .k-native{color:#7DD3FC}
+  .flow-branch .k-ptr{color:#5EEAD4}
+  .flow-branch .k-key{color:#FCD34D}
+
+  /* Screen mockups */
+  .screens-row{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:16px}
+  .scene-card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:16px}
+  .scene-title{font-weight:800;font-size:14.5px;margin-bottom:4px}
+  .scene-sub{font-size:12.5px;color:var(--sub);margin-bottom:12px}
+  .dual-screen{display:grid;grid-template-columns:1fr 1.22fr;gap:12px;align-items:center}
+  .monitor{background:linear-gradient(160deg,#DCE8FF,#F4F7FC);border:3px solid #27354D;border-radius:12px;aspect-ratio:16/10;position:relative;overflow:hidden;padding:10px}
+  .monitor.tab{aspect-ratio:16/10;border-width:3px}
+  .m-status{font-size:9.5px;color:#43567A;font-weight:700;margin-bottom:8px}
+  .m-icons{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;max-width:76%}
+  .m-icon{height:26px;border-radius:7px;background:rgba(255,255,255,.85);box-shadow:0 2px 5px rgba(30,50,90,.08);display:flex;align-items:center;justify-content:center;font-size:10px;color:#4B64A0;font-weight:700}
+  .m-wall{position:absolute;left:12px;bottom:10px;font-size:10px;color:#5B6E93;font-weight:600}
+  .m-active-ring{position:absolute;inset:0;border:3px solid var(--blue);border-radius:9px;pointer-events:none}
+  .badge-pos{position:absolute;right:10px;top:10px}
+  .cursor-pos{position:absolute;left:44%;top:48%;filter:drop-shadow(0 2px 4px rgba(0,0,0,.25))}
+  .tv-bg{position:absolute;inset:0;background:linear-gradient(135deg,#1E293B,#0F172A);padding:22px 12px 10px}
+  .tv-row{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-top:8px}
+  .tv-card{height:34px;border-radius:6px;background:linear-gradient(135deg,#334155,#1E293B);border:1px solid #475569}
+  .tv-card.focus{border:2px solid #38BDF8;box-shadow:0 0 0 2px rgba(56,189,248,.3)}
+  .screen-label{font-size:11.5px;font-weight:700;text-align:center;margin-top:6px;color:var(--sub)}
+
+  /* Table */
+  table{width:100%;border-collapse:separate;border-spacing:0;font-size:13.3px;background:#fff;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+  th,td{padding:11px 14px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+  th{background:#F6F9FF;font-weight:800;color:#2B3E63;font-size:13px}
+  tr:last-child td{border-bottom:0}
+  td.c-ok{color:#0F766E;font-weight:700}
+  td.c-off{color:#64748B}
+
+  .scenario{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+  .scenario h4{margin:0 0 8px;font-size:15px;display:flex;align-items:center;justify-content:space-between}
+  .scenario dl{margin:0;font-size:13px}
+  .scenario dt{font-weight:700;color:var(--sub);float:left;width:68px;clear:left}
+  .scenario dd{margin:0 0 6px 74px;color:var(--ink)}
+
+  /* Low-fi App wireframe */
+  .wire-wrap{display:grid;grid-template-columns:460px 1fr;gap:26px;align-items:start}
+  .tablet-frame{background:#101827;border-radius:26px;padding:12px;box-shadow:0 16px 32px rgba(15,23,42,.16)}
+  .app-screen{background:#F6F9FF;border-radius:18px;padding:20px;color:var(--ink);font-size:13px}
+  .app-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
+  .app-title{font-weight:800;font-size:18px}
+  .main-sw-card{background:#fff;border:1.5px solid #B8CEFF;border-radius:16px;padding:16px;box-shadow:0 6px 16px rgba(43,107,255,.07)}
+  .sw-row{display:flex;justify-content:space-between;align-items:center}
+  .sw-label{font-weight:800;font-size:16px}
+  .toggle{width:54px;height:30px;border-radius:999px;background:var(--blue);position:relative}
+  .toggle:after{content:"";position:absolute;right:3px;top:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.2)}
+  .toggle.off{background:#CBD5E1}
+  .toggle.off:after{right:27px}
+  .mini-badges{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+  .mini-mode{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px;display:flex;gap:10px;align-items:center}
+  .tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+  .tile{background:#fff;border:1px solid var(--line);border-radius:12px;padding:11px 12px;font-weight:700;font-size:13px}
+  .tile span{display:block;font-weight:400;color:var(--sub);font-size:11.5px;margin-top:2px}
+
+  .q-card{background:linear-gradient(180deg,#FFFFFF,#F7FAFF);border:1.5px solid #B9CEFF;border-radius:16px;padding:18px}
+  .q-card h4{margin:0 0 6px;font-size:16px;color:#173A8C}
+  .q-card p{margin:0;color:var(--sub);font-size:13.5px}
+  .q-def{margin-top:10px;display:inline-block;background:var(--blue-soft);color:var(--blue-deep);font-weight:700;font-size:12.5px;padding:4px 10px;border-radius:8px}
+
+  .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12.5px;color:var(--sub);margin-top:10px}
+  .dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+
+  .layer2{min-width:0}
+  .arch-top{display:grid;grid-template-columns:238px 44px 370px 44px 226px 44px 1fr;gap:0;min-width:1230px;align-items:stretch}
+  .mods-2col{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .link-row{display:grid;grid-template-columns:238px 44px 370px 44px 226px 44px 1fr;gap:0;min-width:1230px;margin:10px 0;padding:4px 0}
+  .link-cell{display:flex;align-items:center;justify-content:center;gap:6px;font-size:12px;font-weight:700;color:var(--blue-deep);text-align:center}
+  .link-cell.green{color:var(--green)}
+  .link-cell.gray{color:var(--muted);font-weight:600}
+  .down-arr{display:inline-flex;align-items:center;gap:5px;background:#F0F5FF;border:1px solid #CBDCFF;padding:4px 10px;border-radius:999px;font-size:11.5px}
+  .down-arr.green{background:var(--green-bg);border-color:var(--green-line);color:#0F766E}
+  .down-arr.gray{background:#F8FAFC;border-color:#E2E8F0;color:#64748B}
+  .os-layer{background:linear-gradient(180deg,#F8FAFF,#F1F5FC);border:1.5px solid #D5E1F5;border-radius:16px;padding:14px 16px;margin-top:2px}
+  .os-title{font-weight:800;font-size:14.5px;margin-bottom:10px;color:#23365E;display:flex;align-items:center;justify-content:space-between}
+  .os-cards{display:grid;grid-template-columns:1.1fr 1fr 1fr 1.15fr;gap:12px}
+  .mini-arrow{display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:var(--blue-deep);gap:8px}
+  .mini-arrow .a{font-size:22px;line-height:1;color:var(--blue)}
+
+  footer{margin-top:34px;text-align:center;color:var(--muted);font-size:12px}
+</style>
+</head>
+<body>
+
+<!-- Inline reusable SVG templates via hidden defs not needed; icons written inline -->
+<div class="wrap">
+
+  <header class="hero">
+    <div class="eyebrow"><span>y700-pilot · 双屏遥控领航</span><span class="tag-dark">架构原型 v0.1 · 供思路评审（非视觉稿 / 无业务代码）</span></div>
+    <h1>ZUI 管显示与桌面，Pilot 只管小米遥控器</h1>
+    <p>这一版专门对齐两件事：<b>App 与 root 守护进程怎么分工配合</b>，以及<b>「遥控器路由开关」打开和关闭时到底发生什么</b>。ZUI 桌面、投屏模式、分辨率与画面链路完全保持原生。</p>
+    <div class="chips">
+      <div class="chip">✓ 角标常显当前模式（方案 A）</div>
+      <div class="chip">✓ 默认 auto：TV 原生 · 普通 App 鼠标（方案 A）</div>
+      <div class="chip">✓ 房子短按回目标屏主页 · 长按与语音键留空可配置</div>
+      <div class="chip">✓ 仅小米遥控器 · 手柄完全不考虑</div>
+      <div class="chip">✓ 全新刷机系统 · 无旧包清理负担</div>
+    </div>
+  </header>
+
+  <!-- Section 1 -->
+  <section>
+    <div class="sec-head"><span class="sec-num">01</span><h2>先把三个状态分开，后面所有逻辑都不绕</h2></div>
+    <div class="grid3">
+      <div class="card state-card">
+        <div class="kicker">进程层 · 由 App 用 Root 管</div>
+        <h3>① 守护进程活不活</h3>
+        <div><span class="pill pill-blue">PilotDaemon 进程</span></div>
+        <ul class="kv">
+          <li><b>活：</b>作为 uid=0 的独立 <code>app_process</code> 在后台常驻，<b>不随 App 关闭或划掉而退出</b>。</li>
+          <li><b>死：</b>遥控器节点无人 grab，屏幕无角标；要再启动必须由 App 用 root 拉起。</li>
+        </ul>
+      </div>
+      <div class="card state-card c2">
+        <div class="kicker">开关层 · 你在 App 首页拨的总开关</div>
+        <h3>② 遥控器路由开不开（route_enabled）</h3>
+        <div><span class="pill pill-blue">route_enabled = true / false</span></div>
+        <ul class="kv">
+          <li><b>开（ON）：</b>守护 <code>EVIOCGRAB</code> 独占遥控器节点，接管按键并定向分发，画右上角角标和鼠标光标。</li>
+          <li><b>关（OFF）：</b>守护<b>关闭 grab 文件句柄、彻底松手</b>，遥控器立刻回到系统原生；守护进程保留待命，不碰输入。</li>
+        </ul>
+      </div>
+      <div class="card state-card c3">
+        <div class="kicker">翻译层 · 只在路由 ON 时有意义</div>
+        <h3>③ 当前模式：原生遥控 or 模拟鼠标</h3>
+        <div><span class="pill pill-green">native / pointer</span></div>
+        <ul class="kv">
+          <li><b>看哪块屏的前台 App：</b>看「当前目标屏」最上面正在运行的是哪个包。</li>
+          <li><b>默认 auto：</b>TV（Leanback）走原生；普通 App 走模拟鼠标；ZUI 桌面 / SystemUI / Pilot 自身强制原生。长按 <code>‹</code> 0.6s 可手动翻转并记住。</li>
+        </ul>
+      </div>
+    </div>
+    <div class="banner">一句话串起来：<b>开关②决定“Pilot 插不插手遥控器”；状态③只决定“插手之后，把按键翻译成方向键还是鼠标动作”。</b></div>
+  </section>
+
+  <!-- Section 2 -->
+  <section>
+    <div class="sec-head"><span class="sec-num">02</span><h2>App 与守护怎么配合：进程独立，靠「文件契约」通信</h2></div>
+    <p class="sec-desc">不用跨进程 SharedPreferences（会被 force-stop 内存回写覆盖），也不绑常驻 Binder 服务。双方通过约定好的小文件交换信息：<b>谁写谁读方向固定，全部用「写 .tmp 再 rename」原子替换</b>，读的人永远读不到半行。</p>
+
+    <div class="arch-shell">
+      <div class="arch-top">
+        <!-- Col 1: Input source -->
+        <div class="lane hw">
+          <div class="lane-title">小米遥控器 → evdev</div>
+          <div class="lane-sub">物理按键 → 内核节点 /dev/input/eventX<br>按名字含「遥控 / remote」动态找节点</div>
+          <div class="mod"><b>内核键码（实测）</b><span>方向 103/108/105/106 · OK 28 · 返回‹ 158 · 菜单≡ 127 · 房子 102</span></div>
+          <div class="mod"><b>音量 / 电源 / 语音</b><span>音量 115/114 · 电源 116 · 语音 63（默认留空）</span></div>
+          <div class="mod"><b>路由 OFF 时的走向</b><span>没人 grab 节点，原始按键<b>直接进系统 InputReader</b>（下图绿色直通箭头），完全不经过 Pilot。</span></div>
+          <div class="mod"><b>蓝牙休眠重连</b><span>断连报 ENODEV；唤醒后节点号可能变，由守护自动重扫。</span></div>
+        </div>
+
+        <div class="mini-arrow"><span style="font-size:11px">grab</span><span class="a">→</span><span style="font-size:10px;color:#64748B">仅路由 ON</span></div>
+
+        <!-- Col 2: Daemon -->
+        <div class="lane daemon">
+          <div class="lane-title">PilotDaemon 守护 <span class="pill pill-blue">root uid=0 常驻</span></div>
+          <div class="lane-sub">独立 <code>app_process</code> 加载 APK 的 classes.dex · <b>App 划掉也不死</b></div>
+          <div class="mods-2col">
+            <div class="mod highlight"><b>GrabLoop</b><span>grab 节点阻塞读键；断连关 fd 清状态，重连重扫重 grab。</span></div>
+            <div class="mod highlight"><b>KeyRouter（大脑）</b><span>维护 targetDisplayId、长短按计时、已按下未抬起键集合。</span></div>
+            <div class="mod highlight"><b>PointerEngine</b><span>光标移动/点击/滚轮/横滑/拖动锁；判前台包原生还是鼠标。</span></div>
+            <div class="mod highlight"><b>OverlayLayers</b><span>SurfaceControl 纯几何角标与光标；SF linkToDeath + 8s 熔断 + TRUSTED_OVERLAY。</span></div>
+            <div class="mod"><b>ConfigWatcher</b><span>每 500ms 看配置文件 mtime，原子换配置快照，开关热生效。</span></div>
+            <div class="mod"><b>LifecycleLock</b><span>mkdir 单实例锁 + pid 核对 + APK stamp 版本校验，防双守护。</span></div>
+          </div>
+          <div class="mod"><b>唯一由 App 拉起的动作</b><span>App 通过 <code>su 0 -c</code> 执行 <code>CLASSPATH=&lt;apk&gt; setsid nohup app_process … PilotDaemon</code>。拉起后守护独立存活。</span></div>
+        </div>
+
+        <div class="mini-arrow"><span style="font-size:13px">⇄</span><span class="a">⇄</span><span style="font-size:10px;color:#64748B">只读写文件</span></div>
+
+        <!-- Col 3: File contract -->
+        <div class="lane" style="background:#FBFCFF">
+          <div class="lane-title" style="font-size:15px">文件契约层</div>
+          <div class="lane-sub">目录：App 的 <code>files/</code><br>全部「写 .tmp → rename」原子替换</div>
+          <div class="mod"><b>config.properties</b><span style="color:var(--blue-deep);font-weight:700">App 写 → 守护只读</span><br><span>总开关、角标透明度/大小、快捷键、默认规则。</span></div>
+          <div class="mod"><b>modes/&lt;包名&gt;</b><span style="color:var(--green);font-weight:700">双方各写各的 App</span><br><span>pointer / native；删除 = 跟随默认。一 App 一文件，互不覆盖。</span></div>
+          <div class="mod"><b>daemon_status.properties</b><span style="color:#6366F1;font-weight:700">守护写 → App 只读</span><br><span>1s 心跳、grab 状态、节点路径、目标屏、当前模式、错误。</span></div>
+        </div>
+
+        <div class="mini-arrow"><span style="font-size:13px">⇄</span><span class="a">⇄</span><span style="font-size:10px;color:#64748B">单向读写</span></div>
+
+        <!-- Col 4: App -->
+        <div class="lane">
+          <div class="lane-title">Pilot App <span class="pill pill-blue">普通应用</span></div>
+          <div class="lane-sub">com.y700.pilot · 普通 LAUNCHER Activity<br><b>不声明 HOME / SECONDARY_HOME</b></div>
+          <div class="mod highlight"><b>首页总开关与状态卡</b><span>拨 route_enabled；读状态文件显示守护是否真在跑、是否已 grab。划掉 App 不影响守护。</span></div>
+          <div class="mod highlight"><b>配置与模式页</b><span>角标外观/透明度、快捷键映射、应用单独模式（读改 modes/）。</span></div>
+          <div class="mod highlight"><b>守护管理（只用 root 启停进程）</b><span>拉起守护、升级换版本（先停旧确认退出再启新）、维护页「停止守护进程 / 紧急释放」。Root 未授权则提示去 KernelSU 开权限。</span></div>
+          <div class="mod"><b>绝不碰的东西</b><span>不读 evdev、不自己画悬浮窗、不碰 HOME/投屏/分辨率/抓帧。</span></div>
+        </div>
+      </div>
+
+      <!-- Connector row to OS layer -->
+      <div class="link-row">
+        <div class="link-cell green"><span class="down-arr green">↓ OFF：原始按键直进 InputReader</span></div>
+        <div></div>
+        <div class="link-cell"><span class="down-arr">↓ ON：注入按键/触点 + 画图层</span></div>
+        <div></div>
+        <div class="link-cell gray"><span style="font-size:11px;color:#8492A8">纯文件读写，不走系统输入</span></div>
+        <div></div>
+        <div class="link-cell gray"><span class="down-arr gray">只通过 root shell 启停守护进程</span></div>
+      </div>
+
+      <!-- Bottom shared OS layer -->
+      <div class="os-layer">
+        <div class="os-title"><span>ZUI / Android 原生系统层（显示、投屏、桌面完全原生）</span><span class="pill pill-green">Pilot 不干预显示链路</span></div>
+        <div class="os-cards">
+          <div class="mod"><b>InputReader / InputDispatcher</b><span>OFF 直接收物理遥控；ON 只收守护用 InputManagerGlobal 注入的事件（按键带 setDisplayId + 真实遥控 deviceId）。</span></div>
+          <div class="mod"><b>平板屏 displayId = 0</b><span>ZUI 原生平板桌面与第三方 App；收发往 0 号屏的原生按键或鼠标触点。</span></div>
+          <div class="mod"><b>外接屏 displayId = extId（动态）</b><span>ZUI 原生外屏桌面与第三方 App；动态枚举物理外屏（排除虚拟屏），不写死 id。</span></div>
+          <div class="mod"><b>SurfaceFlinger + 音量/电源全局路由</b><span>合成目标屏 layerStack 上的角标/光标图层；音量与电源不设 displayId，原生全局响应。</span></div>
+        </div>
+      </div>
+
+      <div class="chan-list">
+        <div class="chan"><b>① 为什么不用 Binder 长连接？</b>守护是独立 root 进程、App 是普通进程且可能随时划掉。文件契约 + 心跳让两边各自独立生死，App 不在场守护照样稳，也没有 Binder 断连重绑复杂度。</div>
+        <div class="chan"><b>② App 怎么知道守护“真开了”而不是“配置写了”？</b>看守护回写的 daemon_status.properties：<code>route_enabled_applied=true</code> 且 <code>grab_state=GRABBED</code> 且心跳新鲜，App 才把状态灯显示为绿色接管中。</div>
+        <div class="chan"><b>③ 极端安全兜底：进程意外死亡</b>Linux 内核自动关闭其打开的 evdev fd 并释放 EVIOCGRAB，物理遥控立刻恢复原生；SurfaceFlinger 自动回收其角标/光标图层，不留死图标。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 3 -->
+  <section>
+    <div class="sec-head"><span class="sec-num">03</span><h2>路由开启 ON：开启动作 + 日常按键怎么流</h2></div>
+    <div class="grid2">
+      <div class="card">
+        <h3 style="margin:0 0 12px;font-size:17px">开启那一刻，按顺序做这 6 件事</h3>
+        <ol class="steps">
+          <li><b>App 原子落盘 <code>route_enabled=true</code></b><p>用户在首页拨开「遥控器路由」总开关，App 立即更新 UI 开关状态，并写 config.properties。</p></li>
+          <li><b>App 确认守护在跑且版本对得上</b><p>读 daemon_status.properties 看心跳（&lt;3s）与 stamp：没跑 → 用 root 拉起 PilotDaemon；已在跑（例如刚从 OFF 拨回 ON）→ <b>不用重启进程</b>，直接等守护热加载配置。</p></li>
+          <li><b>守护 500ms 内看到开关为 true，去找遥控器节点</b><p>扫所有输入节点名，匹配「遥控 / remote」；若遥控器休眠未建节点则标记 REMOTE_DISCONNECTED，后台低频重扫，绝不报错退出进程。</p></li>
+          <li><b>EVIOCGRAB 独占成功 → 进入 GRABBED</b><p>若 grab 失败（比如有别的程序先独占）：<b>不降级只读监听</b>（防双触发/吞键），关闭 fd 并在状态文件写明 GRAB_FAILED 给 App 看。</p></li>
+          <li><b>初始化目标屏 targetDisplayId</b><p>守护刚启动默认回平板屏 <code>0</code>；用 DisplayManager 动态找当前物理外屏 extId（排除虚拟屏）。之后长按 ≡ 在 0 ↔ extId 间切换。</p></li>
+          <li><b>亮出右上角角标，回写状态给 App</b><p>在当前 targetDisplayId 右上角画常显角标（按当前目标屏前台包判定原生/鼠标形态）；状态文件改为 <code>grab_state=GRABBED</code>，App 显示「路由生效中」。</p></li>
+        </ol>
+      </div>
+
+      <div>
+        <div class="flow-box">
+          <div class="fb-title">运行时一次按键的完整去向（仅当 route_enabled = true）</div>
+          <div>物理遥控器按下 → 内核 evdev 节点 → <b>被 PilotDaemon grab 截获</b>（原生 InputReader 收不到这次原始按键）→ 进入 KeyRouter 分流：</div>
+          <div class="flow-branch"><b class="k-key">音量± / 静音 / 电源</b><br>原样重新注入，<b>不设 displayId</b> → 系统全局音量弹窗与电源键行为完全不变。</div>
+          <div class="flow-branch"><b class="k-key">长按 ≡（≥0.52s）：切操控目标屏</b><br>本地消费不透传给 App → 先给鼠标引擎补 UP 复位子态 → targetDisplayId 在 平板0 ↔ 外屏extId 间翻转 → <b>角标和光标立刻搬到新目标屏</b>。</div>
+          <div class="flow-branch"><b class="k-key">房子短按 / 返回‹长按（0.6s）</b><br>房子短按：回<b>当前目标屏</b>主页（M1 实测选定 HOME 注入路径）。<br>返回长按：强制刷新目标屏最顶前台包名 → 翻转该 App 原生/鼠标 → 写或删 <code>modes/&lt;pkg&gt;</code> → 角标换图标。</div>
+          <div class="flow-branch"><b class="k-native">方向 / OK / 返回 / 短≡ — 目标屏是「原生模式」</b><br>注入标准 KeyEvent（DPAD / ENTER / BACK / MENU）+ <code>setDisplayId(targetDisplayId)</code> + 真实遥控 deviceId → 目标屏前台窗口出原生焦点框响应。</div>
+          <div class="flow-branch"><b class="k-ptr">方向 / OK / 短≡ — 目标屏是「模拟鼠标模式」</b><br>交给 PointerEngine：移动光标 / 短点注入左键点击（不用会被拒的 SOURCE_MOUSE 点击）/ 滚动锁滚轮与横滑 / 长按 OK 拖动锁，全部作用于 <code>targetDisplayId</code>。</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Visual scenario -->
+    <div class="screens-row">
+      <div class="scene-card">
+        <div class="scene-title">场景 A：当前目标屏 = 平板屏（0），前台是普通浏览器 Via</div>
+        <div class="scene-sub">auto 规则 → Via 无 Leanback 入口 → <b>模拟鼠标模式</b>。外屏即使同时亮着 App，也没有角标和光标。</div>
+        <div class="dual-screen">
+          <div>
+            <div class="monitor tab">
+              <div class="m-active-ring"></div>
+              <div class="m-status">ZUI 平板桌面 / Via</div>
+              <div class="m-icons"><div class="m-icon">Via</div><div class="m-icon">视频</div><div class="m-icon">文件</div><div class="m-icon">设置</div></div>
+              <div class="badge-pos">
+                <!-- pointer combo badge -->
+                <svg width="38" height="38" viewBox="0 0 48 48"><circle cx="24" cy="24" r="23" fill="#2B6BFF" stroke="#fff" stroke-width="1.5"/><g transform="rotate(-12 19 22)"><rect x="12" y="10" width="13" height="22" rx="3.5" fill="#fff"/><circle cx="18.5" cy="17" r="3" fill="none" stroke="#2B6BFF" stroke-width="1.8"/><line x1="15.5" y1="24" x2="21.5" y2="24" stroke="#2B6BFF" stroke-width="1.6" stroke-linecap="round"/><line x1="15.5" y1="27.5" x2="21.5" y2="27.5" stroke="#2B6BFF" stroke-width="1.6" stroke-linecap="round"/></g><path d="M26 20 L26 36 L30.5 32.2 L34 38.5 L37 37 L33.6 30.8 L39.5 30.8 Z" fill="#fff" stroke="#2B6BFF" stroke-width="2.2" stroke-linejoin="round"/></svg>
+              </div>
+              <div class="cursor-pos"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M3 2 L3 19 L7.5 15 L10.5 21 L13 19.8 L10 14 L15 14 Z" fill="#2B6BFF" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg></div>
+              <div class="m-wall">当前控制这块屏 · 蓝光标生效</div>
+            </div>
+            <div class="screen-label">平板屏 displayId=0（有角标 + 光标）</div>
+          </div>
+          <div>
+            <div class="monitor">
+              <div class="tv-bg"><div class="m-status" style="color:#CBD5E1">外屏电视 App</div><div class="tv-row"><div class="tv-card focus"></div><div class="tv-card"></div><div class="tv-card"></div></div><div class="tv-row"><div class="tv-card"></div><div class="tv-card"></div><div class="tv-card"></div></div></div>
+            </div>
+            <div class="screen-label">外接屏 displayId=extId（干净，无图层）</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="scene-card">
+        <div class="scene-title">长按 ≡ 之后：目标屏切到外接屏（extId），外屏前台是 Leanback TV App</div>
+        <div class="scene-sub">长按 ≡ 本地消费，外屏 App 不会弹出菜单 → 目标切到外屏，前台是 TV App → <b>原生遥控模式</b>。</div>
+        <div class="dual-screen">
+          <div>
+            <div class="monitor tab">
+              <div class="m-status">ZUI 平板桌面 / 之前被控的窗口</div>
+              <div class="m-icons"><div class="m-icon">Via</div><div class="m-icon">视频</div><div class="m-icon">文件</div><div class="m-icon">设置</div></div>
+              <div class="m-wall">原光标与角标立即撤走</div>
+            </div>
+            <div class="screen-label">平板屏 displayId=0（无角标、无光标）</div>
+          </div>
+          <div>
+            <div class="monitor">
+              <div class="m-active-ring"></div>
+              <div class="tv-bg">
+                <div class="m-status" style="color:#CBD5E1">外屏 TV 桌面 / 原生焦点框</div>
+                <div class="tv-row"><div class="tv-card focus"></div><div class="tv-card"></div><div class="tv-card"></div></div>
+                <div class="tv-row"><div class="tv-card"></div><div class="tv-card"></div><div class="tv-card"></div></div>
+              </div>
+              <div class="badge-pos">
+                <!-- native remote badge -->
+                <svg width="38" height="38" viewBox="0 0 48 48"><circle cx="24" cy="24" r="23" fill="#2B6BFF" stroke="#fff" stroke-width="1.5"/><rect x="16" y="9" width="16" height="30" rx="5" fill="none" stroke="#fff" stroke-width="2.6"/><circle cx="24" cy="19" r="3.6" fill="none" stroke="#fff" stroke-width="2.4"/><circle cx="24" cy="19" r="1.2" fill="#fff"/><line x1="20" y1="29" x2="28" y2="29" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/><line x1="20" y1="33" x2="26" y2="33" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg>
+              </div>
+            </div>
+            <div class="screen-label">外接屏 displayId=extId（原生白线角标）</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="banner" style="font-weight:500">角标的两个作用合一：<b>图形区分当前是原生还是鼠标模式</b>（你选的常显 A），<b>位置就是当前操控目标屏</b>（角标只在被遥控的那块屏右上角出现，另一块屏干干净净）。鼠标空闲 5 秒只藏光标、不藏角标。</div>
+  </section>
+
+  <!-- Section 4 -->
+  <section>
+    <div class="sec-head"><span class="sec-num">04</span><h2>路由关闭 OFF：从拨开关到恢复纯原生的精确动作序列</h2></div>
+    <p class="sec-desc">目标：<b>0.5～0.8 秒内，遥控器回到“和根本没装 Pilot 一模一样”的状态</b>——没有角标、没有光标、不吞键、不留按着不放的手指头。</p>
+
+    <div class="grid2">
+      <div class="card">
+        <div style="margin-bottom:10px"><span class="pill pill-gray">默认采用：守护保留待命，只释放 grab</span></div>
+        <ol class="steps off">
+          <li><b>App 原子写 <code>route_enabled=false</code></b><p>App 首页大开关立即变为关，并在下方显示「正在释放遥控器…」（等守护状态回执后变成「已恢复原生」）。</p></li>
+          <li><b>守护 ≤500ms 读到变更，先关门不再收键</b><p>KeyRouter 在同步锁内把 <code>accepting</code> 置 false：后续从 grab 读到的残留包不再走鼠标/路由派发，避免关到一半又注入一次。</p></li>
+          <li><b>清理“按着没松手”的状态（最关键的安全细节）</b><p>① 取消所有长短按定时器（≡ 520ms、‹ 600ms、房子计时器全部 cancel，防止关路由后定时器幽灵触发）；② 若鼠标正在拖动锁/横滑，给原目标屏补触点 <code>UP</code> 再复位坐标；③ 维护一份 <code>已注入 DOWN 但还没补 UP 的原生按键</code> 集合，逐个补 <code>UP</code>——防止你正好按着 OK 拨开关导致电视/桌面卡住连发。</p></li>
+          <li><b>关闭所有已 grab 的遥控器 fd（松手）</b><p>执行 <code>Os.close(fd)</code>。Linux 内核在 fd close 时<b>立即释放 EVIOCGRAB</b>。从此刻起，新的物理按键直接由内核交给 Android InputReader，Pilot 完全收不到也不再插手。</p></li>
+          <li><b>两块屏的角标和光标全部撤下</b><p>只本地释放 Surface 句柄、清理图层缓存，不把隐藏事务刷到失效 SF 句柄上。两块屏右上角都不留图标。</p></li>
+          <li><b>守护写状态回执，进入低功耗待命</b><p>写 <code>daemon_status.properties</code>：<code>grab_state=STANDBY_OFF</code>、<code>route_enabled_applied=false</code>。App 下次读状态（≤1s）显示绿色徽标「已关闭 · 原生遥控输入」。守护进程本身保留，不占输入节点。</p></li>
+        </ol>
+      </div>
+
+      <div>
+        <h3 style="margin:0 0 10px;font-size:16px">开 / 关行为对照表</h3>
+        <table>
+          <thead><tr><th style="width:32%">对比项</th><th>路由 ON（接管中）</th><th>路由 OFF（已松手）</th></tr></thead>
+          <tbody>
+            <tr><td><b>谁持有 EVIOCGRAB</b></td><td class="c-ok">PilotDaemon 守护</td><td class="c-off">无人持有（交还系统 InputReader）</td></tr>
+            <tr><td><b>物理按键第一落点</b></td><td>PilotDaemon（独占读取后重新注入）</td><td class="c-off">Android 原生输入链路，Pilot 完全收不到</td></tr>
+            <tr><td><b>跨屏定向按键</b></td><td class="c-ok">按 targetDisplayId 定向发到指定屏</td><td class="c-off">关闭，走 ZUI 原生默认焦点屏</td></tr>
+            <tr><td><b>模拟鼠标 / 长按切模式</b></td><td class="c-ok">生效（auto / 记忆 / 快捷键映射）</td><td class="c-off">全部失效；配置照常保存，下次开生效</td></tr>
+            <tr><td><b>右上角角标与光标</b></td><td class="c-ok">角标常显在目标屏；光标按鼠标态显示</td><td class="c-off">两屏角标、光标全部消失，零视觉痕迹</td></tr>
+            <tr><td><b>音量± / 电源键</b></td><td>守护原样透传系统全局</td><td class="c-off">原生直达，不经守护</td></tr>
+            <tr><td><b>App 关掉/划掉后台</b></td><td>守护照跑、路由不断</td><td class="c-off">守护继续待命（或已被手动停止）</td></tr>
+            <tr><td><b>再次打开开关恢复耗时</b></td><td>—</td><td class="c-ok">≤0.5～0.8s（热加载重 grab，不重启进程）</td></tr>
+          </tbody>
+        </table>
+        <div class="card" style="margin-top:12px;padding:14px 16px;background:#FFFBEB;border-color:#FCE3B5">
+          <b style="color:#92400E;font-size:13.5px">为什么 OFF 期间按键不保证“发给你上次锁的外屏”？</b>
+          <p style="margin:4px 0 0;color:#78350F;font-size:12.8px">因为 OFF 就是放弃拦截、交还原生 ZUI。ZUI 原生把遥控器按键发给哪块屏由系统自己的焦点决定——这正好是我们不碰投屏/桌面所换来的纯净与稳定。想要跨屏定向，把路由打开即可。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 5 -->
+  <section>
+    <div class="sec-head"><span class="sec-num">05</span><h2>「路由关（待命）」「停止守护进程」「守护意外崩溃」不是一回事</h2></div>
+    <div class="grid3">
+      <div class="card" style="border-top:4px solid #64748B">
+        <h3 style="margin:0 0 8px;font-size:17px">A. 路由开关拨 OFF（日常总开关）</h3>
+        <ul class="kv">
+          <li><b>进程：</b>保留在后台待命，1s 一次轻量心跳，不碰输入节点。</li>
+          <li><b>遥控器：</b>100% 原生输入。</li>
+          <li><b>恢复 ON：</b><b>≤0.5～0.8s</b> 热加载重新 grab，无需 root 重新拉进程。</li>
+          <li><b>适用：</b>临时用回触屏/外接鼠标或原生遥控手感，随手开关。</li>
+        </ul>
+      </div>
+      <div class="card" style="border-top:4px solid #334155">
+        <h3 style="margin:0 0 8px;font-size:17px">B. 停止守护进程（维护页按钮）</h3>
+        <ul class="kv">
+          <li><b>进程：</b>App 通过 root 停止 PilotDaemon（优先优雅停 + 核对 cmdline 后清残留 pid），清空锁目录。</li>
+          <li><b>遥控器：</b>进程退出关闭所有 fd，内核立即释放 grab，100% 原生。</li>
+          <li><b>恢复 ON：</b>需要 App 有 root，重新走 <code>app_process</code> 拉起（约 1～2s）。</li>
+          <li><b>适用：</b>APK 升级换守护、完全不想后台有进程、排查故障时彻底退出。</li>
+        </ul>
+      </div>
+      <div class="card" style="border-top:4px solid var(--green)">
+        <h3 style="margin:0 0 8px;font-size:17px">C. 守护异常死亡（kill -9 / 崩溃）</h3>
+        <ul class="kv">
+          <li><b>遥控器不会死：</b>Linux 内核在进程死亡关闭文件描述符时<b>自动释放 EVIOCGRAB</b>，物理遥控立刻恢复系统原生。</li>
+          <li><b>角标不残留：</b>SurfaceControl 图层挂在守护进程上，SurfaceFlinger 检测到连接断开自动清理图层（且我们有 SF linkToDeath 防反向雪崩）。</li>
+          <li><b>如何恢复：</b>App 下次打开发现心跳超过 3s 未更新 → 若 route_enabled=true 自动重新拉起守护（默认目标屏回 0）。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 6 -->
+  <section>
+    <div class="sec-head"><span class="sec-num">06</span><h2>六个现实场景下，两边如何配合</h2></div>
+    <div class="grid3" style="gap:14px">
+      <div class="scenario">
+        <h4>划掉 / force-stop Pilot App <span class="pill pill-green">无感</span></h4>
+        <dl><dt>结果</dt><dd>守护是 uid=0 独立进程，照样 grab、路由、画角标。</dd><dt>再打开</dt><dd>App 读 config.properties + daemon_status.properties 还原真实界面，不会把正在跑的路由误显成关闭。</dd></dl>
+      </div>
+      <div class="scenario">
+        <h4>App 调透明度 / 改快捷键 <span class="pill pill-green">500ms 生效</span></h4>
+        <dl><dt>过程</dt><dd>App 只原子写 config.properties，不发广播也不重启守护。</dd><dt>生效</dt><dd>透明度直接调 SurfaceControl setAlpha（不重绘位图）；快捷键映射替换内存配置快照立即生效。路由 OFF 时改配置也正常保存。</dd></dl>
+      </div>
+      <div class="scenario">
+        <h4>覆盖安装升级 APK <span class="pill pill-blue">先旧后新</span></h4>
+        <dl><dt>识别</dt><dd>App 发现 APK mtime（stamp）与守护状态文件里的 stamp 不一致。</dd><dt>动作</dt><dd>先停旧守护并确认 pid 退出、锁释放 → 清锁 → 拉起新守护 → 按 route_enabled 恢复 grab。<b>绝不 force-stop 后延迟按 pid 文件盲杀新进程。</b></dd></dl>
+      </div>
+      <div class="scenario">
+        <h4>蓝牙遥控休眠又唤醒 <span class="pill pill-blue">自动重连</span></h4>
+        <dl><dt>断连</dt><dd>节点报 ENODEV → 取消挂起定时器、复位按下标志、关闭旧 fd，进程不退出。</dd><dt>唤醒</dt><dd>低频重扫名字含「遥控/remote」的新节点号 → 若 route_enabled=true 重新 grab，全程不需要用户去 App 里点。</dd></dl>
+      </div>
+      <div class="scenario">
+        <h4>拔掉外屏 / 没有独立逻辑外屏 <span class="pill pill-amber">自动回落</span></h4>
+        <dl><dt>检测</dt><dd>周期与切屏前用 DisplayManager 动态查物理外屏（排除 FLAG_VIRTUAL 虚拟屏）。</dd><dt>保护</dt><dd>若当前 targetDisplayId 指向的外屏没了 → 先给鼠标补 UP → targetDisplayId 回落 0 → 角标与光标立刻搬回平板右上角，绝不往不存在的屏发键。</dd></dl>
+      </div>
+      <div class="scenario">
+        <h4>临时想 100% 原生手感 <span class="pill pill-gray">一键松手</span></h4>
+        <dl><dt>路径 1</dt><dd>App 首页拨总开关 OFF：0.5s 内释放 grab、清触点、藏图标，守护待命。</dd><dt>路径 2（应急）</dt><dd>维护页「紧急释放并停止守护」：直接杀守护进程，连进程一起退掉，按完即纯原生。</dd></dl>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 7 -->
+  <section>
+    <div class="sec-head"><span class="sec-num">07</span><h2>App 在分工里的位置：它只是一个“遥控器控制台”</h2></div>
+    <div class="wire-wrap">
+      <div class="tablet-frame">
+        <div class="app-screen">
+          <div class="app-top"><div class="app-title">y700-pilot</div><span class="pill pill-green">Root 已授权</span></div>
+          <div class="main-sw-card">
+            <div class="sw-row"><div class="sw-label">遥控器路由</div><div class="toggle"></div></div>
+            <div style="font-size:12px;color:#0F766E;font-weight:700;margin-top:6px">● 守护运行中 · 已接管小米遥控器</div>
+            <div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;background:#F4F8FF;padding:8px 10px;border-radius:10px">
+              <span style="font-size:12px;color:#5A6B87">正在控制</span>
+              <b style="font-size:13px;color:#1F4BC4">平板屏（长按 ≡ 切外屏）</b>
+            </div>
+          </div>
+          <div class="mini-badges">
+            <div class="mini-mode">
+              <svg width="34" height="34" viewBox="0 0 48 48"><circle cx="24" cy="24" r="23" fill="#2B6BFF"/><rect x="16" y="9" width="16" height="30" rx="5" fill="none" stroke="#fff" stroke-width="2.6"/><circle cx="24" cy="19" r="3.6" fill="none" stroke="#fff" stroke-width="2.4"/><line x1="20" y1="29" x2="28" y2="29" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg>
+              <div><b style="font-size:12.5px">原生遥控</b><span style="display:block;font-size:11px;color:#5A6B87">TV / 桌面默认</span></div>
+            </div>
+            <div class="mini-mode">
+              <svg width="34" height="34" viewBox="0 0 48 48"><circle cx="24" cy="24" r="23" fill="#2B6BFF"/><g transform="rotate(-12 19 22)"><rect x="12" y="10" width="13" height="22" rx="3.5" fill="#fff"/><circle cx="18.5" cy="17" r="3" fill="none" stroke="#2B6BFF" stroke-width="1.8"/></g><path d="M26 20 L26 36 L30.5 32.2 L34 38.5 L37 37 L33.6 30.8 L39.5 30.8 Z" fill="#fff" stroke="#2B6BFF" stroke-width="2.2" stroke-linejoin="round"/></svg>
+              <div><b style="font-size:12.5px">模拟鼠标</b><span style="display:block;font-size:11px;color:#5A6B87">普通 App 默认</span></div>
+            </div>
+          </div>
+          <div style="text-align:center;font-size:11.5px;color:#5A6B87;margin-top:8px">长按 ‹ 0.6s 切换当前 App 模式并记住</div>
+          <div class="tiles">
+            <div class="tile">角标与外观<span>样式 · 透明度 · 大小</span></div>
+            <div class="tile">快捷键映射<span>长按≡ / 房子长按 / 语音</span></div>
+            <div class="tile">应用单独模式<span>逐个指定原生 / 鼠标</span></div>
+            <div class="tile">维护与日志<span>停止守护 · 紧急释放</span></div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div class="card">
+          <h3 style="margin:0 0 10px;font-size:17px">App 能做什么、不能做什么（架构约束）</h3>
+          <ul class="kv" style="font-size:14px">
+            <li><b>能：</b>读写自己的配置与 modes 文件（这部分不需要 root）；用 root 启动/停止守护进程；读状态文件展示真实运行情况；提供「紧急释放遥控器」按钮。</li>
+            <li><b>不能（设计上就不写这些代码）：</b>不声明 HOME / SECONDARY_HOME；不 grab 遥控器；不自己画悬浮窗角标（统一由守护画，保证 App 划掉后角标不丢）；不碰投屏模式、分辨率、HDMI、抓帧回显、任务栏。</li>
+            <li><b>根目录里没有任何旧包袱：</b>平板已是全新刷机系统，ZUI 桌面默认就是它自己，Pilot 装上去只是多一个普通设置 App + 一个按需拉起的 root 守护。</li>
+          </ul>
+        </div>
+        <p style="color:var(--muted);font-size:12.5px;margin:8px 4px">注：左侧平板框仅用于示意“App 里放哪些开关和信息”，不是最终 UI 视觉稿。正式 UI 等架构确认后再出高保真设计稿。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 8 -->
+  <section>
+    <div class="sec-head"><span class="sec-num">08</span><h2>最后请你核对这 3 个细节（是我按你的选择推出来的默认值）</h2></div>
+    <div class="grid3">
+      <div class="q-card">
+        <h4>① 路由关闭时，右上角角标也一起隐藏？</h4>
+        <p>角标常显是“提醒 Pilot 当前模式”。当总开关 OFF、Pilot 已经不管遥控器时，我建议角标和光标一起隐藏，屏幕完全回到原生无图标状态。</p>
+        <div class="q-def">原型默认：OFF → 角标 + 光标全隐藏</div>
+      </div>
+      <div class="q-card">
+        <h4>② 总开关 OFF = 松手待命，而不是杀进程？</h4>
+        <p>这样路由 OFF 时守护进程还在，但遥控器完全原生；再打开只要 0.5s。若想连进程一起退掉，在维护页单独给一个「停止守护进程」按钮。</p>
+        <div class="q-def">原型默认：总开关松手待命 + 维护页独立停进程</div>
+      </div>
+      <div class="q-card">
+        <h4>③ 守护重启后目标屏默认回平板（0）？</h4>
+        <p>每次守护新启动或异常恢复时，目标屏重置为平板屏 0，长按 ≡ 再切外屏。避免重启后“角标在外屏但用户以为在控制平板”的错觉。</p>
+        <div class="q-def">原型默认：守护重启后 targetDisplayId = 0</div>
+      </div>
+    </div>
+  </section>
+
+  <footer>y700-pilot · 架构原型 v0.1 · 文件位置：ui/architecture.html · 对应文档：docs/architecture-v0.1.md · 2026-12-30</footer>
+</div>
+</body>
+</html>
