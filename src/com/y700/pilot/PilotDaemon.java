@@ -96,6 +96,7 @@ public class PilotDaemon {
     private static KeyRouter router;
     private static PointerEngine pointer;
     private static OverlayController overlay;
+    private static LayoutPalette layout;
 
     // Android 隐藏 API 反射句柄
     private static Context sysCtx;
@@ -110,6 +111,7 @@ public class PilotDaemon {
 
     private static volatile long lastSwitchMs = 0L;
     private static volatile long lastFullscreenToggleMs = 0L;
+    private static volatile long lastHomeLongMs = 0L;
     private static volatile long lastVoiceLogMs = 0L;
     private static volatile long lastInjectErrLogMs = 0L;
     private static volatile int cachedAndroidDeviceId = -2;
@@ -127,6 +129,7 @@ public class PilotDaemon {
             return;
         }
         stamp = (args != null && args.length > 0 && args[0] != null) ? args[0] : "";
+        if (args != null && args.length > 1 && args[1] != null) LayoutAssets.setApkPath(args[1]);
         try {
             AtomicFiles.writeTextAtomic(PilotPaths.PID_FILE, String.valueOf(android.os.Process.myPid()));
             AtomicFiles.writeTextAtomic(PilotPaths.STAMP_FILE, stamp);
@@ -154,8 +157,10 @@ public class PilotDaemon {
         overlay.start();
         LayerGuard.addOwner(pointer);
 
+        layout = new LayoutPalette();
         router = new KeyRouter(KeyMap.defaults(), new DaemonHost());
         router.setPointerBridge(pointer);
+        router.setLayoutBridge(layout);
 
         System.out.println("PilotDaemon started pid=" + android.os.Process.myPid() + " stamp=" + stamp + " config=" + configSummary());
 
@@ -242,6 +247,14 @@ public class PilotDaemon {
         refreshExternalDisplay();
         validateTargetDisplay();
         long now = SystemClock.uptimeMillis();
+        LayoutPalette lp = layout;
+        if (lp != null) {
+            lp.tickTimeout(now);
+            if (lp.isOpen()) {
+                int t = resolveTargetDisplayId();
+                if (t == 0 || t != extDisplayId) lp.closeQuietly("target_lost");
+            }
+        }
         if (statusDirty || now - lastStatusWriteMs >= 1000L) {
             writeStatusNow();
         }
@@ -423,6 +436,7 @@ public class PilotDaemon {
             }
             activeNodes.remove(path);
             if (running && router != null) router.resetPressedState();
+            if (layout != null) layout.closeQuietly("remote_detached");
             remoteActive = false;
             refreshGrabStateAfterDetach();
         }
@@ -553,8 +567,266 @@ public class PilotDaemon {
         log("home short -> display " + target + " ok=" + d + "/" + u);
     }
 
+    // ==================== 房子键长按：外接屏布局盘 / 内置屏沿用全屏切换 ====================
+
+    private static void homeLongAsync() {
+        long now = SystemClock.uptimeMillis();
+        if (now - lastHomeLongMs < 400L) return;
+        lastHomeLongMs = now;
+        if (actionExecutor == null) return;
+        actionExecutor.execute(() -> {
+            try {
+                handleHomeLong();
+            } catch (Throwable t) {
+                noteError("home long err " + rootCause(t));
+            }
+        });
+    }
+
+    private static void handleHomeLong() {
+        int target = resolveTargetDisplayId();
+        if (target == 0) {
+            // 内置屏保持原有长按房子 = 全屏↔非全屏
+            log("home long builtin display -> legacy fullscreen toggle");
+            toggleFullscreenAsync();
+            return;
+        }
+        if (target != extDisplayId) {
+            int ext = findExternalDisplayId();
+            extDisplayId = ext;
+            if (target != ext) {
+                toggleFullscreenAsync();
+                return;
+            }
+        }
+        pollForegroundNow();
+        TopTask tt = topTasks.get(target);
+        String pkg = tt != null ? tt.pkg : topPkgs.get(target);
+        if (pkg == null || pkg.isEmpty() || isIgnoredFullscreenPkg(pkg)) {
+            log("home long ignore pkg=" + pkg + " display=" + target);
+            return;
+        }
+        if (tt == null || !"freeform".equalsIgnoreCase(tt.mode)) {
+            // 非自由窗口维持原有全屏切换行为
+            log("layout palette skip non-freeform pkg=" + pkg + " mode=" + (tt == null ? "null" : tt.mode));
+            toggleFullscreenAsync();
+            return;
+        }
+        int cur = detectCurrentZone(tt, target);
+        if (layout == null) layout = new LayoutPalette();
+        layout.open(target, cur);
+    }
+
+    // ==================== 外接屏自由窗口预设布局 ====================
+
+    static void showLayoutPaletteHud(int displayId, int selected, int current) {
+        OverlayController o = overlay;
+        if (o != null) o.showLayoutPalette(displayId, selected, current);
+    }
+
+    static void hideLayoutPaletteHud() {
+        OverlayController o = overlay;
+        if (o != null) o.hideLayoutPalette();
+    }
+
+    static void showLayoutToastHud(int displayId, int zone) {
+        OverlayController o = overlay;
+        if (o != null) o.showLayoutToast(displayId, zone);
+    }
+
+    static void applyLayoutSelectionAsync(int displayId, int selected) {
+        if (actionExecutor == null) return;
+        actionExecutor.execute(() -> {
+            try {
+                doApplyLayoutSelection(displayId, selected);
+            } catch (Throwable t) {
+                noteError("layout apply err " + rootCause(t));
+                showLayoutToastHud(displayId, -1);
+            }
+        });
+    }
+
+    /** 与外接屏桌面实测一致的安全工作区：2560×1440 下为 (5,34)-(2555,1379)。 */
+    private static int[] computeLayoutWorkArea(int displayId) {
+        int[] wd = getRealDisplaySizeDensity(displayId);
+        int w = wd[0], h = wd[1];
+        if (w <= 0 || h <= 0) return new int[]{0, 0, 0, 0};
+        int side = Math.max(4, Math.round(w * 5f / 2560f));
+        int top = Math.max(20, Math.round(h * 34f / 1440f));
+        int bottomInset = Math.max(30, Math.round(h * 61f / 1440f));
+        return new int[]{side, top, w - side, h - bottomInset};
+    }
+
+    private static int[] computeZoneBounds(int displayId, int zone) {
+        int[] wa = computeLayoutWorkArea(displayId);
+        int l = wa[0], t = wa[1], r = wa[2], b = wa[3];
+        int mx = l + (r - l) / 2;
+        int my = t + (b - t) / 2;
+        switch (zone) {
+            case 0: return new int[]{l, t, mx, my};      // 左上 1/4
+            case 1: return new int[]{l, t, r, my};       // 上半屏
+            case 2: return new int[]{mx, t, r, my};      // 右上 1/4
+            case 3: return new int[]{l, t, mx, b};       // 左半屏
+            case 5: return new int[]{mx, t, r, b};       // 右半屏
+            case 6: return new int[]{l, my, mx, b};      // 左下 1/4
+            case 7: return new int[]{l, my, r, b};       // 下半屏
+            case 8: return new int[]{mx, my, r, b};      // 右下 1/4
+            default: return new int[]{l, t, r, b};
+        }
+    }
+
+    private static int detectCurrentZone(TopTask tt, int displayId) {
+        if (tt == null || !tt.hasBounds) return LayoutRenderer.ZONE_CENTER;
+        int[] wd = getRealDisplaySizeDensity(displayId);
+        if (isDesktopImmersiveBounds(tt, wd[0], wd[1])) return LayoutRenderer.ZONE_CENTER;
+        for (int z = 0; z < LayoutRenderer.ZONE_COUNT; z++) {
+            if (z == LayoutRenderer.ZONE_CENTER) continue;
+            int[] want = computeZoneBounds(displayId, z);
+            if (Math.abs(tt.l - want[0]) <= 12 && Math.abs(tt.t - want[1]) <= 12
+                    && Math.abs(tt.r - want[2]) <= 12 && Math.abs(tt.b - want[3]) <= 12) {
+                return z;
+            }
+        }
+        return LayoutRenderer.ZONE_CENTER;
+    }
+
+    private static void doApplyLayoutSelection(int displayId, int selected) {
+        int target = resolveTargetDisplayId();
+        if (displayId <= 0 || target != displayId) {
+            log("layout apply abort: target changed requested=" + displayId + " current=" + target);
+            showLayoutToastHud(displayId, -1);
+            return;
+        }
+        if (selected == LayoutRenderer.ZONE_CENTER) {
+            log("layout apply center -> fullscreen/restore display=" + displayId);
+            doToggleFullscreen();
+            showLayoutToastHud(displayId, LayoutRenderer.ZONE_CENTER);
+            return;
+        }
+
+        pollForegroundNow();
+        TopTask tt = topTasks.get(displayId);
+        String pkg = tt != null ? tt.pkg : topPkgs.get(displayId);
+        if (tt == null || pkg == null || pkg.isEmpty() || isIgnoredFullscreenPkg(pkg)) {
+            log("layout apply fail: no adjustable foreground pkg=" + pkg + " display=" + displayId);
+            showLayoutToastHud(displayId, -1);
+            return;
+        }
+
+        int[] wd = getRealDisplaySizeDensity(displayId);
+        boolean wasImmersive = tt.hasBounds && isDesktopImmersiveBounds(tt, wd[0], wd[1]);
+        if (wasImmersive) {
+            // 实测结论：桌面沉浸态直接 resize 会残留沉浸状态，退出沉浸时 bounds 会被恢复；先退出再设置。
+            log("layout apply exit desktop immersive first display=" + displayId);
+            injectFullscreenShortcut(displayId, KeyEvent.KEYCODE_DPAD_DOWN);
+            for (int i = 0; i < 6; i++) {
+                sleepQuiet(150L);
+                pollForegroundNow();
+                TopTask nt = topTasks.get(displayId);
+                if (nt != null && nt.hasBounds && !isDesktopImmersiveBounds(nt, wd[0], wd[1])) break;
+            }
+        }
+
+        pollForegroundNow();
+        tt = topTasks.get(displayId);
+        if (tt == null || tt.taskId < 0 || tt.pkg == null || isIgnoredFullscreenPkg(tt.pkg)) {
+            log("layout apply fail: task unavailable after immersive exit display=" + displayId);
+            showLayoutToastHud(displayId, -1);
+            return;
+        }
+        int taskId = tt.taskId;
+        String taskPkg = tt.pkg;
+        int[] bounds = computeZoneBounds(displayId, selected);
+
+        boolean cmdOk = runAmTaskResize(taskId, bounds);
+        log("layout apply resize task=" + taskId + " pkg=" + taskPkg + " sel=" + selected
+                + " bounds=" + boundsStr(bounds) + " cmdOk=" + cmdOk);
+
+        boolean matched = false;
+        TopTask after = null;
+        if (cmdOk) {
+            for (int i = 0; i < 6; i++) {
+                sleepQuiet(120L);
+                pollForegroundNow();
+                after = topTasks.get(displayId);
+                if (after != null && taskPkg.equals(after.pkg) && after.hasBounds && boundsMatch(after, bounds)) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) {
+                // 个别过渡态首条命令未生效，原地重试一次并再轮询
+                sleepQuiet(120L);
+                boolean retryOk = runAmTaskResize(taskId, bounds);
+                log("layout apply retry task=" + taskId + " cmdOk=" + retryOk);
+                for (int i = 0; i < 5; i++) {
+                    sleepQuiet(120L);
+                    pollForegroundNow();
+                    after = topTasks.get(displayId);
+                    if (after != null && taskPkg.equals(after.pkg) && after.hasBounds && boundsMatch(after, bounds)) {
+                        matched = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (matched) {
+            log("layout apply OK task=" + taskId + " pkg=" + taskPkg + " bounds=" + boundsStr(bounds));
+            showLayoutToastHud(displayId, selected);
+        } else {
+            log("layout apply FAILED task=" + taskId + " want=" + boundsStr(bounds)
+                    + " actual=" + (after != null && after.hasBounds ? boundsStr(new int[]{after.l, after.t, after.r, after.b}) : "unknown"));
+            showLayoutToastHud(displayId, -1);
+        }
+    }
+
+    private static boolean boundsMatch(TopTask tt, int[] want) {
+        return Math.abs(tt.l - want[0]) <= 12 && Math.abs(tt.t - want[1]) <= 12
+                && Math.abs(tt.r - want[2]) <= 12 && Math.abs(tt.b - want[3]) <= 12;
+    }
+
+    private static String boundsStr(int[] b) {
+        return b[0] + "," + b[1] + "," + b[2] + "," + b[3];
+    }
+
+    /** 实测可用的系统隐藏调试命令：am task resize <taskId> <l> <t> <r> <b>（仅 freeform 任务有效）。 */
+    private static boolean runAmTaskResize(int taskId, int[] bounds) {
+        String cmd = "export PATH=/system/bin:/system_ext/bin:$PATH; am task resize "
+                + taskId + " " + bounds[0] + " " + bounds[1] + " " + bounds[2] + " " + bounds[3];
+        Process p = null;
+        try {
+            p = new ProcessBuilder("/system/bin/sh", "-c", cmd).redirectErrorStream(true).start();
+            boolean done = p.waitFor(3, TimeUnit.SECONDS);
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream(), "UTF-8"))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    if (sb.length() > 0) sb.append(' ');
+                    sb.append(line);
+                }
+            }
+            if (!done) {
+                p.destroyForcibly();
+                log("am task resize timeout task=" + taskId);
+                return false;
+            }
+            int exit = p.exitValue();
+            String out = sb.toString().trim();
+            boolean hasErr = out.contains("Exception") || out.contains("Error") || out.contains("Unknown command")
+                    || out.contains("No such") || out.contains("Can't");
+            if (!out.isEmpty()) log("am task resize task=" + taskId + " exit=" + exit + " out=" + out);
+            return exit == 0 && !hasErr;
+        } catch (Throwable t) {
+            noteError("am task resize err " + rootCause(t));
+            return false;
+        } finally {
+            if (p != null) try { p.destroy(); } catch (Throwable ignored) { }
+        }
+    }
+
     // ==================== 房子键长按：目标屏前台 App 全屏 <-> 非全屏（§5.1） ====================
-    private static void toggleFullscreenAsync() {
+    static void toggleFullscreenAsync() {
         long now = SystemClock.uptimeMillis();
         if (now - lastFullscreenToggleMs < 500L) return;
         lastFullscreenToggleMs = now;
@@ -647,7 +919,7 @@ public class PilotDaemon {
                 && tt.r - tt.l >= dispW - 2 && tt.b - tt.t >= dispH - 2;
     }
 
-    private static int[] getRealDisplaySizeDensity(int displayId) {
+    static int[] getRealDisplaySizeDensity(int displayId) {
         try {
             Context ctx = sysCtx;
             if (ctx != null) {
@@ -1132,6 +1404,7 @@ public class PilotDaemon {
 
     private static void cleanupOnExit() {
         if (!cleanupDone.compareAndSet(false, true)) return;
+        try { if (layout != null) layout.closeQuietly("daemon_exit"); } catch (Throwable ignored) { }
         try { if (router != null) router.shutdown(); } catch (Throwable ignored) { }
         try { if (pointer != null) pointer.shutdown(); } catch (Throwable ignored) { }
         try { if (overlay != null) overlay.shutdown(); } catch (Throwable ignored) { }
@@ -1196,8 +1469,8 @@ public class PilotDaemon {
             homeShort();
         }
 
-        @Override public void onToggleFullscreen() {
-            toggleFullscreenAsync();
+        @Override public void onHomeLong() {
+            homeLongAsync();
         }
 
         @Override public void onVoice() {

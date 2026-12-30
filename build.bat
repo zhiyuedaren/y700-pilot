@@ -23,7 +23,7 @@ if not exist "%KS%" (
 "%BT%\aapt2.exe" compile --dir "app\res" -o "%OUT%\res_comp\compiled.zip"
 if errorlevel 1 goto :fail
 
-"%BT%\aapt2.exe" link -o "%OUT%\base.apk" -I "%AJ%" --manifest "app\AndroidManifest.xml" --java "%OUT%\gen" --min-sdk-version 29 --target-sdk-version 35 "%OUT%\res_comp\compiled.zip"
+"%BT%\aapt2.exe" link -o "%OUT%\base.apk" -I "%AJ%" --manifest "app\AndroidManifest.xml" -A "app\assets" --java "%OUT%\gen" --min-sdk-version 29 --target-sdk-version 35 "%OUT%\res_comp\compiled.zip"
 if errorlevel 1 goto :fail
 
 dir /s /b "src\com\y700\pilot\*.java" > "%OUT%\sources.txt"

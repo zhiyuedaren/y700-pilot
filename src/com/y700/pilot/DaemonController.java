@@ -89,7 +89,7 @@ final class DaemonController {
             }
             String startCmd = "export PATH=/system/bin:$PATH; "
                     + "CLASSPATH='" + apk + "' setsid nohup /system/bin/app_process /system/bin "
-                    + PilotPaths.DAEMON_CLASS + " '" + stamp + "' </dev/null >" + PilotPaths.LOG_FILE + " 2>&1 &";
+                    + PilotPaths.DAEMON_CLASS + " '" + stamp + "' '" + apk + "' </dev/null >" + PilotPaths.LOG_FILE + " 2>&1 &";
             int attempts = Math.max(1, Math.min(2, maxAttempts));
             for (int i = 1; i <= attempts; i++) {
                 RootExec.Result sr = RootExec.run(startCmd, 5000);

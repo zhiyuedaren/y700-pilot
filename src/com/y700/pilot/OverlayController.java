@@ -26,6 +26,9 @@ import java.util.concurrent.TimeUnit;
 final class OverlayController implements LayerGuard.Owner {
     private static final int BASE_BADGE_PX = 112;
     private static final int LAYER_Z = 2000000;
+    private static final int LAYER_Z_PALETTE = 3000000;
+    private static final int LAYER_Z_TOAST = 3000001;
+    private static final long TOAST_SHOW_MS = 1500L;
 
     private static final class BadgeLayer {
         Object sc;
@@ -38,6 +41,19 @@ final class OverlayController implements LayerGuard.Owner {
         float lastX = Float.NaN, lastY = Float.NaN, lastAlpha = Float.NaN;
     }
 
+    /** 布局盘 / toast 通用 HUD 图层状态（所有字段只在 overlay 单线程执行器读写）。 */
+    private static final class HudLayer {
+        Object sc;
+        Surface surface;
+        int bufW = -1, bufH = -1;
+        boolean shown;
+        boolean drawn;
+        int disp = -999;
+        int drawnKey = Integer.MIN_VALUE;
+        int lastStack = Integer.MIN_VALUE;
+        float lastX = Float.NaN, lastY = Float.NaN;
+    }
+
     private final ScheduledExecutorService exec = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "pilot-overlay");
         t.setDaemon(true);
@@ -45,6 +61,13 @@ final class OverlayController implements LayerGuard.Owner {
     });
 
     private final BadgeLayer badge = new BadgeLayer();
+    private final HudLayer paletteLayer = new HudLayer();
+    private final HudLayer toastLayer = new HudLayer();
+    private boolean paletteWant = false;
+    private int paletteDisp = -1, paletteSel = -1, paletteCur = -1;
+    private boolean toastWant = false;
+    private int toastDisp = -1, toastZone = -1;
+    private long toastGen = 0L;
     private volatile boolean started = false;
 
     void start() {
@@ -64,6 +87,16 @@ final class OverlayController implements LayerGuard.Owner {
 
     private void tick() {
         LayerGuard.syncBinderOnExecutor();
+        try {
+            if (paletteWant) renderPaletteOnExecutor();
+        } catch (Throwable t) {
+            LayerGuard.noteFailure("palette tick", t);
+        }
+        try {
+            if (toastWant) renderToastOnExecutor();
+        } catch (Throwable t) {
+            LayerGuard.noteFailure("toast tick", t);
+        }
         PilotConfig cfg = PilotDaemon.getConfig();
         int target = PilotDaemon.resolveTargetDisplayId();
         boolean want = cfg.badgeEnabled
@@ -82,6 +115,255 @@ final class OverlayController implements LayerGuard.Owner {
             dropLocal("badge_tick_err");
             LayerGuard.noteFailure("badge tick disp=" + target, t);
         }
+    }
+
+    // ==================== 外接屏布局盘 / toast HUD ====================
+
+    void showLayoutPalette(int displayId, int selected, int current) {
+        postToExec(() -> {
+            paletteWant = true;
+            paletteDisp = displayId;
+            paletteSel = selected;
+            paletteCur = current;
+            try {
+                renderPaletteOnExecutor();
+            } catch (Throwable t) {
+                LayerGuard.noteFailure("palette show", t);
+            }
+        });
+    }
+
+    void hideLayoutPalette() {
+        postToExec(() -> {
+            paletteWant = false;
+            hideHudOnExecutor(paletteLayer, "hidePalette");
+        });
+    }
+
+    void showLayoutToast(int displayId, int zone) {
+        postToExec(() -> {
+            toastWant = true;
+            toastDisp = displayId;
+            toastZone = zone;
+            final long gen = ++toastGen;
+            try {
+                renderToastOnExecutor();
+            } catch (Throwable t) {
+                LayerGuard.noteFailure("toast show", t);
+            }
+            try {
+                exec.schedule(() -> {
+                    if (gen != toastGen) return;
+                    toastWant = false;
+                    hideHudOnExecutor(toastLayer, "hideToast");
+                }, TOAST_SHOW_MS, TimeUnit.MILLISECONDS);
+            } catch (Throwable ignored) { }
+        });
+    }
+
+    private void postToExec(Runnable r) {
+        if (!started) return;
+        try {
+            if (!exec.isShutdown()) exec.execute(r);
+        } catch (Throwable ignored) { }
+    }
+
+    private void renderPaletteOnExecutor() {
+        if (!paletteWant || !LayerGuard.isSafe()) return;
+        int disp = paletteDisp;
+        int[] wd = PilotDaemon.getRealDisplaySizeDensity(disp);
+        int dispW = wd[0], dispH = wd[1];
+        if (dispW <= 0 || dispH <= 0) return;
+        int[] sz = LayoutRenderer.paletteLayerSize(dispW);
+        int bw = sz[0], bh = sz[1];
+        ensureHudLayer(paletteLayer, "y700_pilot_layout_palette", bw, bh);
+        if (paletteLayer.sc == null || paletteLayer.surface == null) return;
+
+        int key = (disp * 31 + paletteSel) * 31 + paletteCur;
+        if (!paletteLayer.shown || !paletteLayer.drawn
+                || paletteLayer.drawnKey != key || paletteLayer.disp != disp) {
+            if (!drawPaletteBitmap(paletteLayer, paletteSel, paletteCur)) return;
+            paletteLayer.drawn = true;
+            paletteLayer.drawnKey = key;
+            paletteLayer.disp = disp;
+        }
+        float x = (dispW - bw) / 2f;
+        float y = (dispH - bh) / 2f;
+        int stack = PilotDaemon.getLayerStack(disp);
+        if (paletteLayer.shown && paletteLayer.lastStack == stack
+                && Math.abs(paletteLayer.lastX - x) < 0.5f
+                && Math.abs(paletteLayer.lastY - y) < 0.5f) {
+            return;
+        }
+        showHudOnExecutor(paletteLayer, "showPalette", stack, x, y, LAYER_Z_PALETTE);
+    }
+
+    private void renderToastOnExecutor() {
+        if (!toastWant || !LayerGuard.isSafe()) return;
+        int disp = toastDisp;
+        int[] wd = PilotDaemon.getRealDisplaySizeDensity(disp);
+        int dispW = wd[0], dispH = wd[1];
+        if (dispW <= 0 || dispH <= 0) return;
+        int[] sz = LayoutRenderer.toastLayerSize(dispW, toastZone);
+        int bw = sz[0], bh = sz[1];
+        ensureHudLayer(toastLayer, "y700_pilot_layout_toast", bw, bh);
+        if (toastLayer.sc == null || toastLayer.surface == null) return;
+
+        int key = disp * 37 + (toastZone + 1);
+        if (!toastLayer.shown || !toastLayer.drawn
+                || toastLayer.drawnKey != key || toastLayer.disp != disp) {
+            if (!drawToastBitmap(toastLayer, toastZone)) return;
+            toastLayer.drawn = true;
+            toastLayer.drawnKey = key;
+            toastLayer.disp = disp;
+        }
+        float s = LayoutRenderer.scaleForDisplayWidth(dispW);
+        int bottomInset = Math.max(30, Math.round(dispH * 61f / 1440f));
+        float x = (dispW - bw) / 2f;
+        float y = dispH - bottomInset - 16f * s - bh;
+        int stack = PilotDaemon.getLayerStack(disp);
+        if (toastLayer.shown && toastLayer.lastStack == stack
+                && Math.abs(toastLayer.lastX - x) < 0.5f
+                && Math.abs(toastLayer.lastY - y) < 0.5f) {
+            return;
+        }
+        showHudOnExecutor(toastLayer, "showToast", stack, x, y, LAYER_Z_TOAST);
+    }
+
+    private void ensureHudLayer(HudLayer layer, String name, int bw, int bh) {
+        if (layer.sc != null && layer.surface != null && layer.bufW == bw && layer.bufH == bh) return;
+        dropHudLocal(layer);
+        try {
+            Class<?> bCls = Class.forName("android.view.SurfaceControl$Builder");
+            Object builder = bCls.getConstructor().newInstance();
+            bCls.getMethod("setName", String.class).invoke(builder, name);
+            bCls.getMethod("setBufferSize", int.class, int.class).invoke(builder, bw, bh);
+            bCls.getMethod("setFormat", int.class).invoke(builder, PixelFormat.RGBA_8888);
+            bCls.getMethod("setOpaque", boolean.class).invoke(builder, false);
+            Object sc = bCls.getMethod("build").invoke(builder);
+            Constructor<Surface> scC = Surface.class.getConstructor(surfaceControlClass());
+            scC.setAccessible(true);
+            Surface s = scC.newInstance(sc);
+            layer.sc = sc;
+            layer.surface = s;
+            layer.bufW = bw;
+            layer.bufH = bh;
+            layer.shown = false;
+            layer.drawn = false;
+            layer.disp = -999;
+            layer.drawnKey = Integer.MIN_VALUE;
+            layer.lastStack = Integer.MIN_VALUE;
+            layer.lastX = Float.NaN;
+            layer.lastY = Float.NaN;
+        } catch (Throwable t) {
+            dropHudLocal(layer);
+            LayerGuard.noteFailure("ensureHudLayer:" + name, t);
+        }
+    }
+
+    private void showHudOnExecutor(HudLayer layer, String where, int stack, float x, float y, int z) {
+        try {
+            Object tx = newTransaction();
+            Class<?> txCls = tx.getClass();
+            Class<?> scCls = surfaceControlClass();
+            txCls.getMethod("setLayerStack", scCls, int.class).invoke(tx, layer.sc, stack);
+            txCls.getMethod("setPosition", scCls, float.class, float.class).invoke(tx, layer.sc, x, y);
+            txCls.getMethod("setLayer", scCls, int.class).invoke(tx, layer.sc, z);
+            try {
+                txCls.getMethod("setTrustedOverlay", scCls, boolean.class).invoke(tx, layer.sc, true);
+            } catch (NoSuchMethodException ignored) { }
+            txCls.getMethod("show", scCls).invoke(tx, layer.sc);
+            txCls.getMethod("apply").invoke(tx);
+            layer.shown = true;
+            layer.lastStack = stack;
+            layer.lastX = x;
+            layer.lastY = y;
+        } catch (Throwable t) {
+            layer.shown = false;
+            LayerGuard.noteFailure(where, t);
+        }
+    }
+
+    private void hideHudOnExecutor(HudLayer layer, String where) {
+        if (layer.sc == null || !layer.shown) {
+            layer.shown = false;
+            layer.drawn = false;
+            return;
+        }
+        if (LayerGuard.isSafe()) {
+            try {
+                Object tx = newTransaction();
+                tx.getClass().getMethod("hide", surfaceControlClass()).invoke(tx, layer.sc);
+                tx.getClass().getMethod("apply").invoke(tx);
+            } catch (Throwable t) {
+                LayerGuard.noteFailure(where, t);
+            }
+        }
+        layer.shown = false;
+        layer.drawn = false;
+    }
+
+    private boolean drawPaletteBitmap(HudLayer layer, int selected, int current) {
+        Throwable lastErr = null;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            try {
+                if (!LayerGuard.isSafe()) return false;
+                Canvas c = layer.surface.lockCanvas(null);
+                if (c == null) {
+                    try { Thread.sleep(25); } catch (Throwable ignored) { }
+                    continue;
+                }
+                LayoutRenderer.drawPalette(c, layer.bufW, layer.bufH, selected, current);
+                layer.surface.unlockCanvasAndPost(c);
+                return true;
+            } catch (Throwable t) {
+                lastErr = t;
+                try { Thread.sleep(25); } catch (Throwable ignored) { }
+            }
+        }
+        if (lastErr != null) LayerGuard.noteFailure("drawPaletteBitmap", lastErr);
+        else LayerGuard.noteFailure("drawPaletteBitmap lockCanvas null", new IllegalStateException("lockCanvas null"));
+        return false;
+    }
+
+    private boolean drawToastBitmap(HudLayer layer, int zone) {
+        Throwable lastErr = null;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            try {
+                if (!LayerGuard.isSafe()) return false;
+                Canvas c = layer.surface.lockCanvas(null);
+                if (c == null) {
+                    try { Thread.sleep(25); } catch (Throwable ignored) { }
+                    continue;
+                }
+                LayoutRenderer.drawToast(c, layer.bufW, layer.bufH, zone);
+                layer.surface.unlockCanvasAndPost(c);
+                return true;
+            } catch (Throwable t) {
+                lastErr = t;
+                try { Thread.sleep(25); } catch (Throwable ignored) { }
+            }
+        }
+        if (lastErr != null) LayerGuard.noteFailure("drawToastBitmap", lastErr);
+        else LayerGuard.noteFailure("drawToastBitmap lockCanvas null", new IllegalStateException("lockCanvas null"));
+        return false;
+    }
+
+    /** 仅本地释放 HUD 图层句柄，绝不向旧 SurfaceControl 发事务。 */
+    private void dropHudLocal(HudLayer layer) {
+        layer.shown = false;
+        layer.drawn = false;
+        layer.sc = null;
+        if (layer.surface != null) {
+            try { layer.surface.release(); } catch (Throwable ignored) { }
+            layer.surface = null;
+        }
+        layer.bufW = layer.bufH = -1;
+        layer.disp = -999;
+        layer.drawnKey = Integer.MIN_VALUE;
+        layer.lastStack = Integer.MIN_VALUE;
+        layer.lastX = Float.NaN;
+        layer.lastY = Float.NaN;
     }
 
     private void showBadgeOnExecutor(int displayId, boolean mouseMode, float alpha, float scale) throws Exception {
@@ -270,8 +552,10 @@ final class OverlayController implements LayerGuard.Owner {
 
     @Override
     public void onSfInvalidated(String reason) {
-        // LayerGuard 保证在 overlay 执行器线程回调
+        // LayerGuard 保证在 overlay 执行器线程回调：仅本地释放句柄
         dropLocal(reason);
+        dropHudLocal(paletteLayer);
+        dropHudLocal(toastLayer);
     }
 
     void shutdown() {
@@ -280,8 +564,16 @@ final class OverlayController implements LayerGuard.Owner {
             try {
                 java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
                 exec.execute(() -> {
-                    try { hideBadgeOnExecutor(); } catch (Throwable ignored) { }
+                    try {
+                        paletteWant = false;
+                        toastWant = false;
+                        hideBadgeOnExecutor();
+                        hideHudOnExecutor(paletteLayer, "shutdownPalette");
+                        hideHudOnExecutor(toastLayer, "shutdownToast");
+                    } catch (Throwable ignored) { }
                     dropLocal("shutdown");
+                    dropHudLocal(paletteLayer);
+                    dropHudLocal(toastLayer);
                     latch.countDown();
                 });
                 latch.await(400, TimeUnit.MILLISECONDS);

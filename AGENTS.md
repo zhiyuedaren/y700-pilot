@@ -6,6 +6,7 @@
 ## 0. 新窗口从这里开始（2026-12-30 交接状态）
 
 **当前进度（2026-12-30 更新）**：架构原型 `ui/architecture.html`、App UI 设计稿 `ui/app-design.html`（v0.2）已定稿；**M1（工程骨架/最小守护，commit `4174176`）、M2（模拟鼠标+角标，commit `5d8eeb1`）、M3（第一版极简 App UI：`MainActivity` + `Widgets` 横竖屏双布局）均已完成本地编译与真机装机联调**：触屏开关/透明度滑杆热加载、物理遥控器注入与长短按、模拟鼠标（光标移动/点击/拖动锁/滚动锁/横滑/5s 空闲隐藏）、横竖屏布局、生命周期四铁律与异常态「重新拉起」均已实测通过。后续已完成：除自家 App 外全应用（含桌面/SystemUI）可自由切换操控方式、方向键点按/长按移动手感优化、外接屏桌面自由窗口真全屏入口、**息屏挂机一次性触发**（`PowerOps` + `PowerMonitor`，调用厂商 `IWindowManager.enableShortPressOnPowerBehaviorToToggleScreenOnOff(true,true)`，只触发不做状态反显）与**旁路充电开关**（`ZuiBatteryManager.setBypassChargingStatus` + root 读取 `dumpsys zuibattery` 与 `power_supply` 节点，反显旁路状态、充电状态与当前功率）。真机已验证横竖屏 UI、新卡片触控/反显/功率读取与 D-pad 焦点；新系统上电源键策略由厂商接口直调后的自动恢复行为见 `docs/architecture-v0.1.md` §11 说明。
+- **外接屏窗口布局盘（2026-12-30 新增，设计稿 `ui/layout-palette.html` v0.2 蓝白）**：目标屏为外接屏且前台是 freeform App 时，长按房子呼出 3×3 布局盘 HUD（`LayoutPalette` + `LayoutRenderer` + `LayoutAssets`，预渲染贴图 `app/assets/layout/` 由 `tools/gen_layout_assets.py` 生成，运行时只用 `drawBitmap`）：方向键选格、OK 应用、返回取消、盘内房子=全屏↔还原、长按 ≡/长按 ‹ 盘内禁用、音量/静音/电源全局透传、5 秒无操作自动收起；非中心 8 格通过 `am task resize <taskId> <l> <t> <r> <b>` 直接设置外接屏 freeform 任务 bounds（2560×1440 安全区 `(5,34)-(2555,1379)`），沉浸态先 `Win+↓` 退出再 resize，中心格复用桌面沉浸全屏↔还原；内置屏/非 freeform 窗口长按房子保持旧全屏切换。详见 `docs/architecture-v0.1.md` §5.3。
 - 推荐编码推进顺序（已完成，记录如下）：
 1. **M1 工程骨架与最小守护（本地可编译先行）**：
    - 先实现无 Gradle 的 `build.bat`（JDK17 `D:\dev\tools\jdk17` + SDK `D:\dev\tools\android-sdk` build-tools `35.0.0`：javac + aapt2 + d8 + apksigner），产出 `out/y700-pilot.apk`。
@@ -36,7 +37,7 @@
 5. **音量/电源行为不劫持**：
    - 由于节点级 grab 会拦下遥控器所有键，守护对音量±、静音、电源键必须**原样定向无关地重新注入**（`setDisplayId` 不设置，走系统全局默认路由，保留 down/up/连发语义），确保手感和原生一致。
    - 语音键第一版不触发系统助手（本地消费留空），后续是否开放快捷键由用户拍板。
-   - **房子长按全屏切换是合法的输入注入边界**：内置屏或非桌面自由窗口向目标屏注入联想官方 `Win+↑` / `Win+↓` 组合 `KeyEvent`（`metaState` 必须带 `META_META_ON|META_META_LEFT_ON`，时序见 `docs/architecture-v0.1.md` §5.1）；外接屏桌面自由窗口按 §5.2 定向点击 ZUI 标题栏官方「全屏/桌面沉浸」按钮（`SOURCE_TOUCHSCREEN` 短点）进入 `onImmersiveOrRestore` 桌面沉浸，沉浸态用 `Win+↓` 退出。只调用官方入口/端点，**不等于**允许调用 `setWindowingMode` / `applyTransaction` 改窗口拓扑，也不用于跨 App 焦点切换或点击应用内容。房子长按只做手动触发，不做打开默认全屏。
+   - **房子长按全屏切换是合法的输入注入边界**：内置屏或非桌面自由窗口向目标屏注入联想官方 `Win+↑` / `Win+↓` 组合 `KeyEvent`（`metaState` 必须带 `META_META_ON|META_META_LEFT_ON`，时序见 `docs/architecture-v0.1.md` §5.1）；外接屏桌面自由窗口按 §5.2 定向点击 ZUI 标题栏官方「全屏/桌面沉浸」按钮（`SOURCE_TOUCHSCREEN` 短点）进入 `onImmersiveOrRestore` 桌面沉浸，沉浸态用 `Win+↓` 退出。只调用官方入口/端点，**不等于**允许调用 `setWindowingMode` / `applyTransaction` 改窗口拓扑，也不用于跨 App 焦点切换或点击应用内容。房子长按只做手动触发，不做打开默认全屏。外接屏 freeform 目标 App 时房子长按改为呼出窗口布局盘（§0 / `docs/architecture-v0.1.md` §5.3）：中心格复用上述全屏逻辑，其余 8 格通过系统 `am task resize` 直接设置 freeform 任务 bounds，同样不调用 `setWindowingMode`/`applyTransaction`。
 6. **不改默认输入法，不破坏 `FLAG_SECURE`，不做无记录的系统改动**。所有涉及系统设置的基线恢复（如导航模式、被禁用的系统组件）必须先记录当前值、可逆恢复。
 
 7. **第一版 App UI 范围上限（2026-12-30 用户拍板）**：只做 **① 跨屏路由大开关、② 守护存活状态显示、③ 图标透明度滑杆、④ 息屏挂机一次性触发按钮（只触发、不做状态反显）、⑤ 旁路充电开关（反显旁路状态、充电状态与当前耗电功率）**，外加一个**「更多配置 · 后续开放」只读预留卡片区**。第一版遥控器按键操作定死（默认映射，逻辑动作映射层保留在代码内），**严禁在第一版加入快捷键自定义 UI、应用模式列表、目标屏手动切换按钮、角标样式/大小选择器**等灵活配置项。App 顶部栏与 `Root 已授权` 并排显示**「外屏已连接 / 未接外屏」只读胶囊**（普通权限 `DisplayManager.getDisplays()` 筛 `displayId != 0` + 插拔回调，只读不改任何设置，允许与总开关状态无关地显示硬件插拔）。UI 设计评审稿：`ui/app-design.html`。

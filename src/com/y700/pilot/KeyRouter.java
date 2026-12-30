@@ -2,8 +2,10 @@ package com.y700.pilot;
 
 import android.view.KeyEvent;
 
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -35,13 +37,19 @@ final class KeyRouter {
         void onBackShortInPointer();
     }
 
+    /** 外接屏布局盘桥：打开期间本地消费方向/OK/返回/房子/菜单/语音键。 */
+    interface LayoutBridge {
+        boolean isOpen();
+        void onKey(LogicalKey key, int value, long now);
+    }
+
     interface Host {
         void injectTargeted(LogicalKey key, int action, int repeat, long downTime);
         void injectGlobal(LogicalKey key, int action, int repeat, long downTime);
         void onSwitchTarget();
         void onTogglePointer();
         void onHomeShort();
-        void onToggleFullscreen();
+        void onHomeLong();
         void onVoice();
         void log(String msg);
     }
@@ -61,6 +69,8 @@ final class KeyRouter {
     private final Host host;
     private volatile KeyMap keyMap;
     private volatile PointerBridge pointerBridge;
+    private volatile LayoutBridge layoutBridge;
+    private final Set<LogicalKey> paletteSwallowUp = EnumSet.noneOf(LogicalKey.class);
 
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "pilot-key-timer");
@@ -91,6 +101,10 @@ final class KeyRouter {
         this.pointerBridge = bridge;
     }
 
+    void setLayoutBridge(LayoutBridge bridge) {
+        this.layoutBridge = bridge;
+    }
+
     void setKeyMap(KeyMap map) {
         if (map != null) this.keyMap = map;
     }
@@ -104,6 +118,30 @@ final class KeyRouter {
 
     synchronized void onLogicalKey(LogicalKey key, int value, long now) {
         if (key == null) return;
+
+        LayoutBridge lb = layoutBridge;
+        if (lb != null && lb.isOpen()) {
+            if (key.isGlobalPassthrough()) {
+                // 音量/静音/电源始终全局原样透传
+                injectTracked(key, value, now, true);
+                return;
+            }
+            if (value == 1 || value == 2) paletteSwallowUp.add(key);
+            if (value == 0) {
+                paletteSwallowUp.remove(key);
+                // 布局盘可能由本次长按房子呼出：松手 UP 时盘已打开，必须清掉路由器里的本键按下态，
+                // 否则 homePressed 永远为 true，之后房子键短按/长按都会失效。
+                clearLocalPress(key);
+            }
+            lb.onKey(key, value, now);
+            return;
+        }
+        // 布局盘在按键 DOWN 时关闭（OK/返回/房子）后，对应连发/UP 必须吞掉，避免向 App 注入孤立事件
+        if (paletteSwallowUp.contains(key)) {
+            if (value == 0) paletteSwallowUp.remove(key);
+            if (value == 0 || value == 2) return;
+        }
+
         switch (key) {
             case MENU:
                 handleMenu(value, now);
@@ -238,7 +276,23 @@ final class KeyRouter {
             if (!homePressed || homeLongFired) return;
             homeLongFired = true;
         }
-        host.onToggleFullscreen();
+        host.onHomeLong();
+    }
+
+    private void clearLocalPress(LogicalKey key) {
+        if (key == LogicalKey.MENU) {
+            menuPressed = false;
+            menuLongFired = false;
+            if (menuFuture != null) { menuFuture.cancel(false); menuFuture = null; }
+        } else if (key == LogicalKey.BACK) {
+            backPressed = false;
+            backLongFired = false;
+            if (backFuture != null) { backFuture.cancel(false); backFuture = null; }
+        } else if (key == LogicalKey.HOME) {
+            homePressed = false;
+            homeLongFired = false;
+            if (homeFuture != null) { homeFuture.cancel(false); homeFuture = null; }
+        }
     }
 
     private void injectTracked(LogicalKey key, int value, long now, boolean forceGlobal) {
@@ -275,6 +329,7 @@ final class KeyRouter {
         if (backFuture != null) { backFuture.cancel(false); backFuture = null; }
         if (homeFuture != null) { homeFuture.cancel(false); homeFuture = null; }
         menuPressed = menuLongFired = backPressed = backLongFired = homePressed = homeLongFired = false;
+        paletteSwallowUp.clear();
         long now = System.currentTimeMillis();
         for (Map.Entry<LogicalKey, Pending> e : pending.entrySet()) {
             Pending p = e.getValue();
@@ -293,5 +348,6 @@ final class KeyRouter {
         if (backFuture != null) { backFuture.cancel(false); backFuture = null; }
         if (homeFuture != null) { homeFuture.cancel(false); homeFuture = null; }
         menuPressed = menuLongFired = backPressed = backLongFired = homePressed = homeLongFired = false;
+        paletteSwallowUp.clear();
     }
 }
