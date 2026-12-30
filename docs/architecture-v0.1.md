@@ -67,7 +67,9 @@
 3. 房子键短按：在原生 ZUI 下对 `KEYCODE_HOME(3)` 做 `setDisplayId(targetDisplayId)` 注入，验证 ZUI 是否回到**目标屏**自己的桌面；若 ZUI 把 HOME 强制路由回 display 0，则备选 `input -d <target> keyevent KEYCODE_HOME` 或按目标屏显式拉起系统 ZUI 桌面组件（**绝不拉起自家 Activity**）。
 4. 原生模式下 `InputTracker` / ZUI 焦点变暗问题：旧项目发现部分桌面根 View `focusable=true` 时退出 touchMode 会叠黑纱；原生 ZUI 桌面若出现类似变暗，记录现象，属于 ZUI 自身行为不在 Pilot 内强行改 View 属性。
 
-## 5. 按键默认映射（进入 UI 设计前的基线，后续可在 App 配置）
+## 5. 按键默认映射与逻辑动作解耦（下表仅为当前遥控器默认配置，不写死进架构）
+
+**架构原则（2026-12-30 用户强调）**：架构与 KeyRouter 核心**不硬绑特定遥控器型号或物理键码**。输入层读到物理按键码后先经可配置的 `keymap` 映射成**逻辑动作**（`SWITCH_TARGET` 切目标屏、`TOGGLE_POINTER` 切原生/鼠标、`HOME` 回主页、`BACK`、`MENU` 等），KeyRouter 只对逻辑动作做状态机处理。以后调整快捷键或适配其他遥控器，只需在 App 里改映射配置，不改路由核心代码。下表仅是首版小米遥控器的默认映射：
 
 | 实体键 | 原生模式（默认） | 模拟鼠标 · 普通态 | 鼠标 · 滚动锁 | 鼠标 · 拖动锁 |
 | --- | --- | --- | --- | --- |
