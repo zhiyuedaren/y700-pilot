@@ -624,7 +624,7 @@ public class MainActivity extends Activity implements DisplayManager.DisplayList
         slider = new Widgets.SliderView(this);
         slider.setListener(new Widgets.SliderView.Listener() {
             @Override public void onOpacityChanged(float value, boolean done) {
-                onOpacityChanged(value, done);
+                MainActivity.this.onOpacityChanged(value, done);
             }
         });
         LinearLayout.LayoutParams slp2 = new LinearLayout.LayoutParams(

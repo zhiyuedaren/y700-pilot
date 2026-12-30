@@ -307,7 +307,7 @@ final class Widgets {
             hDp = portrait ? 70 : 66;
             setClickable(true);
             setFocusable(true);
-            setFocusableInTouchMode(true);
+            setDefaultFocusHighlightEnabled(false);
             setLayerType(LAYER_TYPE_SOFTWARE, null);
         }
 
@@ -374,7 +374,7 @@ final class Widgets {
             this.padV = padV;
             setClickable(true);
             setFocusable(true);
-            setFocusableInTouchMode(true);
+            setDefaultFocusHighlightEnabled(false);
         }
 
         void setLabel(String s) {
@@ -456,7 +456,7 @@ final class Widgets {
         SliderView(Context c) {
             super(c);
             setFocusable(true);
-            setFocusableInTouchMode(true);
+            setDefaultFocusHighlightEnabled(false);
             setLayerType(LAYER_TYPE_SOFTWARE, null);
         }
 
@@ -503,7 +503,6 @@ final class Widgets {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     dragging = true;
-                    if (!isFocused()) requestFocus();
                     updateFromX(e.getX());
                     return true;
                 case MotionEvent.ACTION_MOVE:
