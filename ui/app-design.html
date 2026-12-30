@@ -278,11 +278,12 @@
           <tr><td>菜单 ≡ 短按</td><td>菜单键发送到当前目标屏</td><td>切换滚动锁（方向键变上下滚页 / 左右横滑）</td></tr>
           <tr><td>菜单 ≡ 长按 <span class="fix-pill">切屏</span></td><td><b>切换操控目标屏</b>（平板 ↔ 外接屏），角标随之移到新目标屏</td><td>同左（先安全复位鼠标子状态再切屏）</td></tr>
           <tr><td>房子键短按</td><td>回当前目标屏主页</td><td>先复位鼠标子状态，再回当前目标屏主页</td></tr>
-          <tr><td>房子长按 / 语音键</td><td><span class="empty-pill">第一版留空</span>不触发操作、不弹系统语音助手（预留后续开放）</td><td>同左</td></tr>
+          <tr><td>房子键长按 <span class="fix-pill">全屏切换</span></td><td><b>当前目标屏前台 App 在全屏 ↔ 非全屏之间切换</b>：先将焦点落回该 App（同屏置顶聚焦），非全屏发联想官方 <code style="background:#F1F5FF;padding:1px 5px;border-radius:5px">Win+↑</code>，已全屏发 <code style="background:#F1F5FF;padding:1px 5px;border-radius:5px">Win+↓</code>。只注入官方快捷键，不接管打开方式、不改窗口参数</td><td>同左（先安全复位鼠标子状态，再切全屏/非全屏）</td></tr>
+          <tr><td>语音键</td><td><span class="empty-pill">第一版留空</span>本地消费，不弹系统语音助手（预留后续开放）</td><td>同左</td></tr>
           <tr><td>音量 ± / 静音 / 电源</td><td>不拦截，原样走系统全局控制</td><td>同左</td></tr>
         </tbody>
       </table>
-      <div class="table-note">补充边界：未接外接屏或外接屏拔出时，守护自动回落到平板屏并先把未抬起的触点安全抬起；切到目标屏时若正处于鼠标模式且目标为 ZUI 桌面/SystemUI/Pilot 自身界面，强制按原生遥控显示与分发。</div>
+      <div class="table-note">补充边界：未接外接屏或外接屏拔出时，守护自动回落到平板屏并先把未抬起的触点安全抬起；切到目标屏时若正处于鼠标模式且目标为 ZUI 桌面/SystemUI/Pilot 自身界面，强制按原生遥控显示与分发。长按房子键在目标屏焦点为桌面、SystemUI 等系统界面时忽略，避免误改系统窗口；主要在 PC 扩展模式的外接屏上生效（平板内置屏是否响应由 M1 真机实测确认）。</div>
     </div>
   </section>
 

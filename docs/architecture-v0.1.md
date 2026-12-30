@@ -81,11 +81,31 @@
 | `≡` 短按（127） | `KEYCODE_MENU` 定向注入目标屏 | 切换滚动锁定 | 退出滚动锁定 | 忽略（防拖半截误切） |
 | `≡` 长按（0.52s） | **切换操控目标屏（平板 ↔ 外屏）** | 同左（先安全复位鼠标子态） | 同左 | 同左（先安全 UP） |
 | 房子短按（102/172） | 回目标屏桌面（具体注入路径见 §4.5-3 实测） | 同左（先复位鼠标子态） | 同左 | 同左（先安全 UP） |
-| 房子长按 | 默认留空（预留可配置快捷键） | 同左 | 同左 | 同左 |
+| 房子长按 | **切全屏 ↔ 非全屏**：先将焦点落回目标屏前台 App（同屏置顶聚焦），非全屏注入官方 `Win+↑`，已全屏注入 `Win+↓`（只注入官方组合键，不改窗口参数/不重启任务）；桌面与 SystemUI 忽略 | 同左（先安全复位鼠标子态再执行） | 同左（先退出滚动锁） | 同左（先安全取消拖动） |
 | 音量± / 静音 / 电源 | **原样注入，不设 `displayId`，走系统全局默认** | 同左 | 同左 | 同左 |
-| 语音键（63） | 默认留空预留（本地消费，不弹系统助手，开放进快捷键配置候选） | 同左 | 同左 | 同左 |
+| 语音键（63） | 第一版留空（本地消费，不弹系统助手，后续在「更多配置」开放） | 同左 | 同左 | 同左 |
 
-## 6. 配置与数据协议（解决多进程读写竞争）
+### 5.1 房子长按全屏切换（`Win+↑` / `Win+↓` 官方快捷键复用说明，2026-12-30 拍板）
+
+来源：旧仓 `../y700-desk/src/com/y700/desk/ExtAppLauncher.java`（`injectFullscreenShortcut`）与 `../y700-desk/AGENTS.md` 第 122～125 行真机已验证结论。
+
+- **场景边界**：外屏第三方 App 仍由 ZUI 原生方式打开，Pilot **不做打开默认全屏、不接管启动**（不用 `am start --windowingMode`、不 `removeTask`、不 `force-stop`、不调 `setWindowingMode` / `applyTransaction`）。用户需要时**手动长按房子键**切换。
+- **为什么是 `Win+↑` 与 `Win+↓` 两个键**：联想官方在 `PhoneWindowManager.interceptSystemKeysAndShortcuts` 中拦截 **左 Meta（117）+ 方向键（19/20）**（条件 `action==DOWN`、`isMetaPressed() && !isCtrlPressed()`、`enableOvBase`），走 `StatusBarManagerInternal.moveFocusedTaskToFullscreen(getTargetDisplayIdForKeyEvent(event))` → SystemUI 内部 `enterFullscreen(actionType=2)` 链路。
+  - **`Win+↑`（117 + 19）是单向进全屏且幂等**：freeform 小窗按一次铺满全屏；已全屏窗口再按一次仍保持全屏，**不会弹回小窗**。因此单靠 `Win+↑` 无法来回切换。
+  - **`Win+↓`（117 + 20）是配套切回非全屏（小窗）的快捷键**（`../y700-desk/AGENTS.md` 明确记录）。二者同属联想官方 Win+方向键窗口布局组合键族（内部功能码 `800~804` 也可对应，首版优先用已验证的 `117+19/20`）。
+- **长按房子键执行步骤（守护本地动作 `TOGGLE_FULLSCREEN`，全程吞掉原始房子键长按、不透传 home 事件）**：
+  1. 只在 `route_enabled=true` 且守护存活时响应（OFF 时守护不存在，房子键本来就是原生）；目标屏取当前 `targetDisplayId`。
+  2. 查目标屏当前顶层非系统任务（`ActivityTaskManager.getService()` → `getAllRootTaskInfosOnDisplay(target)`，root 下可用，老代码 `findPkgTasks`/`taskPkg`/`isFullscreen` 直接复用）。若顶层是 ZUI 桌面 / SystemUI / Pilot 设置页或任务为空 → **忽略，不执行全屏快捷键**（保护桌面窗口不被误改）。
+  3. **焦点落到该 App**：对该 task 调用 `ActivityManager.moveTaskToFront(taskId, 0)`（同屏置顶聚焦，不跨屏搬动），短延时约 120～150ms 让窗口焦点就绪。若当前模式是鼠标滚动锁/拖动锁，先安全复位并补 `UP`。
+  4. **判断当前窗口模式**：读取该 task 的 `configuration.windowConfiguration.mWindowingMode`（`1` = `WINDOWING_MODE_FULLSCREEN`，老代码 `isFullscreen` 已有反射实现）。
+     - 非全屏（如 freeform）→ 注入 **`Win+↑`**
+     - 已全屏（`windowingMode == 1`）→ 注入 **`Win+↓`**
+     - 读取模式异常时兜底：发 `Win+↑`（保证常用诉求「变全屏」优先，后续真机微调兜底策略）。
+  5. **组合键注入细节（必须严格按时序成组发送，不可 `input keyevent 117 19` 拆成两次单按）**：`InputManagerGlobal.getInstance().injectInputEvent(ev, 0)`，每个 `KeyEvent` 反射 `setDisplayId(targetDisplayId)`、`source = InputDevice.SOURCE_KEYBOARD`、`deviceId` 选非虚拟且 `supportsSource(SOURCE_KEYBOARD)` 的真实键盘设备：
+     - `117 ACTION_DOWN`（`metaState = META_META_ON | META_META_LEFT_ON`）→ 延时 40ms
+     - `19`（或 `20`）`ACTION_DOWN`（同 metaState）→ 延时 70ms → `ACTION_UP`（同 metaState）→ 延时 40ms
+     - `117 ACTION_UP`（`metaState = 0`）。节流防抖：500ms 内重复长按只执行一次。
+- **M1 真机验证点**：① `Win+↓`（20）在新刷系统的当前 ZUI 版本上是否确实切回 freeform 小窗（老代码注释记录快捷键映射，需在本次新系统上实拍确认）；② 注入后从 focus 到窗口铺满/缩回的耗时与有无闪屏（预期只由 SystemUI 内部 transits 执行，不应出现旧桌面替代那种闪屏）；③ 平板内置屏 `displayId=0` 在非 `enableOvBase` 状态下是否忽略该组合键（忽略则无副作用）；④ 若鼠标模式下长按房子键，确认光标不被误点或残留触点。
 
 **原则：App 配置与守护学习记忆分开存；一律原子写（写同目录 `.tmp` 后 rename），守护只读 App 配置，不用 SharedPreferences 跨进程共享。**
 
@@ -151,7 +171,7 @@
 ## 9. 已拍板结论（2026-12-30 用户确认）
 1. 角标默认**常显**当前目标屏的模式图标（选项 A），作为模式与操控位置提醒。
 2. 鼠标默认规则用 **`auto`**（选项 A）：TV（Leanback）默认原生、普通 App 默认模拟鼠标；`com.zui.launcher`、SystemUI、Pilot 自家设置页强制原生。
-3. 房子键：**短按 = 回当前目标屏主页**（`KEYCODE_HOME` 定向注入优先，M1 实测验证）；**房子长按与语音键第一版均留空**（不触发操作、不弹语音助手），后续在「更多配置」开放自定义。
+3. 房子键：**短按 = 回当前目标屏主页**（`KEYCODE_HOME` 定向注入优先，M1 实测验证）；**房子长按 = 目标屏前台 App 全屏 ↔ 非全屏切换**（2026-12-30 拍板，用联想官方 `Win+↑` / `Win+↓` 组合键注入实现，详见 §5 补充）；**语音键第一版留空**（不弹语音助手），后续在「更多配置」开放自定义。
 4. **外设范围包含遥控器与手柄，第一版优先实现并稳定遥控器**：手柄是明确规划的第二类外设，只因遥控器更贴合当前操作场景而延后实现。第一版守护仅监听并 grab 遥控器输入源（不读取、不拦截手柄），但架构按「外设源 → 物理输入适配 → 逻辑动作 keymap → 通用路由核心」分层，手柄后续作为新的输入适配器接入，复用同一套路由与配置体系，无需重构。
 5. **平板已由用户刷成全新系统**：旧项目包、守护、系统禁用项均已清空，不做旧基线清理或检查；M0 无需碰旧配置。
 
