@@ -28,10 +28,11 @@ Y700（联想 ZUI，平板 + 外接显示器）专用的**纯输入路由与遥�
 │  Pilot App (com.y700.pilot)              │
 │  普通 LAUNCHER 应用，不是 HOME            │
 │  - 遥控器路由总开关                        │
-│  - 目标屏策略（手动锁定 / 触屏跟随）        │
-│  - 原生 / 模拟鼠标默认规则、App 单独记忆    │
-│  - 快捷键映射、角标样式/透明度/大小         │
-│  - 拉起/停止 root 守护、查看运行状态与日志   │
+│  - 守护存活状态、外屏连接只读胶囊            │
+│  - 图标透明度滑杆（20%～100%）             │
+│  - 息屏挂机一次性触发（不做状态反显）        │
+│  - 旁路充电开关（反显旁路/充电/功率）        │
+│  - 拉起/停止 root 守护、异常态重新拉起       │
 └───────────────┬──────────────────────────┘
                 │ ① root 拉起/停止守护（setsid app_process）
                 │ ② 原子写配置文件（App 写 / 守护只读）
@@ -51,9 +52,9 @@ Y700（联想 ZUI，平板 + 外接显示器）专用的**纯输入路由与遥�
 
 ## 3. 当前状态
 
-- **UI 设计稿**：`ui/app-design.html`（在线预览：https://4mtkyj3s5fqg5.doubao.link/app/app_17mya2hb81u ，`app_id=app_17mya2hb81u`，更新用 `lark-cli html +publish --file-path ./app-design.html --app-id app_17mya2hb81u`）。第一版范围：大开关、守护存活、角标透明度 +「更多配置」预留区；遥控器按键固定不做自定义界面。
+- **UI 设计稿**：`ui/app-design.html`（在线预览：https://4mtkyj3s5fqg5.doubao.link/app/app_17mya2hb81u ，`app_id=app_17mya2hb81u`，更新用 `lark-cli html +publish --file-path ./app-design.html --app-id app_17mya2hb81u`）。v0.2 范围：跨屏路由大开关、守护存活、角标透明度、息屏挂机触发、旁路充电开关（旁路/充电/功率反显）+「更多配置」预留区；遥控器按键固定不做自定义界面。
 - **2026-12-30**：仓库初始化完成；用户拍板默认规则与「外设含遥控器与手柄、第一版优先实现并稳定遥控器（手柄后续接入）、全新刷机环境」边界。架构原型浏览页：`ui/architecture.html`（App ↔ 守护协作与路由开/关动作），**架构与 UI 设计稿均已定稿**。
-- **2026-12-30 编码进展**：M1 工程骨架与最小守护（commit `4174176`）、M2 模拟鼠标与右上角角标（commit `5d8eeb1`）、M3 第一版极简 App UI（`MainActivity` + `Widgets`，横竖屏双布局，按 `ui/app-design.html` 实现）均已在本地 `build.bat` 编译通过并完成静态自检；**尚未真机安装与联调**（首次装机前需确认 adb 连接方式/设备号、遥控器是否已配对、KernelSU 授权）。
+- **2026-12-30 编码进展**：M1 工程骨架与最小守护（commit `4174176`）、M2 模拟鼠标与右上角角标（commit `5d8eeb1`）、M3 第一版极简 App UI（`MainActivity` + `Widgets`，横竖屏双布局，按 `ui/app-design.html` 实现）均已完成本地 `build.bat` 编译与真机装机联调；后续完成操控方式全应用自由切换（桌面不再特殊处理）、鼠标方向键点按/长按手感优化、外接屏桌面自由窗口真全屏入口，以及 v0.2 的**息屏挂机一次性触发**与**旁路充电开关（旁路/充电/功率反显）**，均已在真机验证。
 - 架构原型在线浏览页（app_id `app_17my8zcyqe6`）：https://4mtkyj3s5fqg5.doubao.link/app/app_17my8zcyqe6
 - 下一步：用户审阅架构原型确认配合逻辑 → 进入交互与 UI 设计评审 → 编码。
 

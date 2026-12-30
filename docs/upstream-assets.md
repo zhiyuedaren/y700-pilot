@@ -23,7 +23,7 @@
 2. `ModeController`、`ExtAppLauncher`（`pc_mode` 写入、`Win+↑` 强制全屏、静默标记 `.y700_desk_quiet`）。
 3. `MonitorDaemon`、`MonitorBridge`、`MonitorClient`、`ScreenCaptureSource`、`ExtPreviewSession`、`MonitorActivity`、`SmallMonitorView`（抓帧、回显、小窗、Binder 触摸转发全部砍掉——**Pilot 只需要一个守护进程，不需要第二个 root 守护**）。
 4. `TaskbarActivity` / `TaskbarView` / `TaskbarData` / `TaskbarOps`（任务栏与跨屏任务搬运；其中 `TaskbarOps` 里通用的 root 小工具片段如需用到可单独提取几行，不整类搬入）。
-5. `PowerMonitor`（旁路充电/功耗属于桌面/游戏工具功能，不进 Pilot 核心边界；若未来用户要加再单独立项讨论）。
+5. 桌面/游戏工具完整状态镜像与看门狗（`PowerMonitor` 的轮询守护/路由联动、`TaskbarOps` 的窗口管理耦合不搬入）。**2026-12-30 用户要求新增**：在 App 内新增「息屏挂机」一次性触发与「旁路充电」开关（反显旁路状态、充电状态与当前功率），已按需精简实现于 `PowerOps.java`（root `app_process` 单次调用厂商 `IWindowManager.enableShortPressOnPowerBehaviorToToggleScreenOnOff(true,true)` 与 `ZuiBatteryManager.setBypassChargingStatus`）和 `PowerMonitor.java`（root 读取 `dumpsys zuibattery` 与 `power_supply` 节点）；只保留触发与 App 内读数/写开关，不搬旧项目状态镜像、看门狗或窗口管理逻辑。
 6. `DeskA11yService` 与无障碍悬浮窗方案：Pilot 角标和光标用守护 `SurfaceControl` 已完全够用，**不依赖无障碍服务**，少一层系统限制与被 `force-stop` 清空的风险。
 
 ## 4. 旧项目设备残留记录（仅历史归档，禁止据此对新系统执行清理）

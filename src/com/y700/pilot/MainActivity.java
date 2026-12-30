@@ -21,9 +21,11 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -44,9 +46,13 @@ public class MainActivity extends Activity implements DisplayManager.DisplayList
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService powerWorker = Executors.newSingleThreadExecutor();
     private final Object configLock = new Object();
     private final AtomicBoolean opRunning = new AtomicBoolean(false);
     private final AtomicBoolean rootCheckInFlight = new AtomicBoolean(false);
+    private final AtomicBoolean powerPollInFlight = new AtomicBoolean(false);
+    private final AtomicBoolean bypassPending = new AtomicBoolean(false);
+    private final AtomicBoolean hangupPending = new AtomicBoolean(false);
 
     private PilotConfig config = PilotConfig.defaults();
     private DisplayManager dm;
@@ -80,11 +86,31 @@ public class MainActivity extends Activity implements DisplayManager.DisplayList
     private Widgets.SliderView slider;
     private int heroMode = -1;
 
+    // 电源与挂机卡片
+    private volatile PowerMonitor.State powerState = new PowerMonitor.State();
+    private int powerBoxOnMode = -1;
+    private Widgets.PrimaryButton hangBtn;
+    private TextView hangTip;
+    private Widgets.SwitchView bypassSwitch;
+    private Widgets.PillView bypassBadge, chargeBadge;
+    private LinearLayout powerBox;
+    private TextView powerVal, powerSub;
+    private TextView bypassTip;
+    private static final String BYPASS_TIP = "未接电源时也能打开开关，接通充电器后生效；拔掉电源系统会自动关闭旁路。";
+
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (!resumed) return;
             refreshStatus();
             main.postDelayed(this, 1000L);
+        }
+    };
+
+    private final Runnable powerTick = new Runnable() {
+        @Override public void run() {
+            if (!resumed) return;
+            pollPowerAsync();
+            main.postDelayed(this, 2500L);
         }
     };
 
@@ -150,6 +176,9 @@ public class MainActivity extends Activity implements DisplayManager.DisplayList
         }
         main.removeCallbacks(tick);
         main.postDelayed(tick, 1000L);
+        main.removeCallbacks(powerTick);
+        pollPowerAsync();
+        main.postDelayed(powerTick, 2500L);
     }
 
     @Override
@@ -157,6 +186,7 @@ public class MainActivity extends Activity implements DisplayManager.DisplayList
         super.onPause();
         resumed = false;
         main.removeCallbacks(tick);
+        main.removeCallbacks(powerTick);
         if (displayListenerRegistered && dm != null) {
             try { dm.unregisterDisplayListener(this); } catch (Throwable ignored) { }
             displayListenerRegistered = false;
@@ -168,8 +198,10 @@ public class MainActivity extends Activity implements DisplayManager.DisplayList
         super.onDestroy();
         resumed = false;
         main.removeCallbacks(tick);
+        main.removeCallbacks(powerTick);
         // 不停止守护进程：守护只跟 route_enabled 总开关走
         worker.shutdownNow();
+        powerWorker.shutdownNow();
     }
 
     @Override
@@ -283,6 +315,7 @@ public class MainActivity extends Activity implements DisplayManager.DisplayList
                             if (ok != rootGranted) {
                                 rootGranted = ok;
                                 applyState();
+                                if (ok) pollPowerAsync();
                             }
                         }
                     });
@@ -392,6 +425,198 @@ public class MainActivity extends Activity implements DisplayManager.DisplayList
         }
     }
 
+    // ---------- 息屏挂机 / 旁路充电 ----------
+    private void toast(String msg) {
+        try { Toast.makeText(this, msg, Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) { }
+    }
+
+    private void pollPowerAsync() {
+        if (!powerPollInFlight.compareAndSet(false, true)) return;
+        try {
+            powerWorker.execute(new Runnable() {
+                @Override public void run() {
+                    final PowerMonitor.State fresh = PowerMonitor.read(MainActivity.this);
+                    final PowerMonitor.State prev = powerState;
+                    final PowerMonitor.State merged = mergePowerState(prev, fresh);
+                    main.post(new Runnable() {
+                        @Override public void run() {
+                            powerPollInFlight.set(false);
+                            if (!resumed) return;
+                            powerState = merged;
+                            applyPowerState();
+                        }
+                    });
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            powerPollInFlight.set(false);
+        }
+    }
+
+    /** 单次 root 读取偶发失败时沿用 10s 内上一次权威旁路数据，避免状态胶囊闪烁。 */
+    private static PowerMonitor.State mergePowerState(PowerMonitor.State prev, PowerMonitor.State fresh) {
+        if (fresh.rootOk && fresh.bypassKnown) return fresh;
+        if (prev != null && prev.bypassKnown && fresh.atMs - prev.atMs <= 10000L) {
+            PowerMonitor.State m = new PowerMonitor.State();
+            m.rootOk = true;
+            m.bypassKnown = prev.bypassKnown;
+            m.bypass = prev.bypass;
+            m.inputW = prev.inputW;
+            m.batteryW = prev.batteryW;
+            m.chargingKnown = fresh.chargingKnown ? fresh.chargingKnown : prev.chargingKnown;
+            m.charging = fresh.chargingKnown ? fresh.charging : prev.charging;
+            m.plugged = fresh.plugged;
+            m.atMs = fresh.atMs;
+            return m;
+        }
+        return fresh;
+    }
+
+    /** 一次性触发联想系统息屏挂机（只触发，不做状态反显；亮屏恢复由系统电源键负责）。 */
+    private void onHangupClicked() {
+        if (!rootGranted || hangupPending.get() || !hangupPending.compareAndSet(false, true)) return;
+        applyPowerState();
+        try {
+            powerWorker.execute(new Runnable() {
+                @Override public void run() {
+                    final boolean ok = PowerMonitor.triggerHangup(MainActivity.this);
+                    main.post(new Runnable() {
+                        @Override public void run() {
+                            hangupPending.set(false);
+                            applyPowerState();
+                            if (!ok) toast("触发息屏挂机失败，请确认系统接口可用");
+                        }
+                    });
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            hangupPending.set(false);
+            applyPowerState();
+        }
+    }
+
+    /** 切换旁路充电：只发写请求，开关显示始终以系统实时反显状态为准。 */
+    private void onBypassClicked() {
+        if (!rootGranted || bypassPending.get() || !bypassPending.compareAndSet(false, true)) return;
+        final PowerMonitor.State st = powerState;
+        final boolean target = st.bypassKnown ? !st.bypass : true;
+        applyPowerState();
+        try {
+            powerWorker.execute(new Runnable() {
+                @Override public void run() {
+                    boolean apiOk = PowerMonitor.setBypass(MainActivity.this, target);
+                    if (apiOk) sleepQuiet(650L); else sleepQuiet(200L);
+                    PowerMonitor.State s1 = PowerMonitor.read(MainActivity.this);
+                    for (int i = 0; i < 3 && !(s1.bypassKnown && s1.bypass == target); i++) {
+                        if (i == 0) {
+                            PowerMonitor.setBypass(MainActivity.this, target);
+                            sleepQuiet(300L);
+                        }
+                        sleepQuiet(600L);
+                        s1 = PowerMonitor.read(MainActivity.this);
+                    }
+                    final boolean confirmed = s1.bypassKnown && s1.bypass == target;
+                    final PowerMonitor.State result = mergePowerState(powerState, s1);
+                    main.post(new Runnable() {
+                        @Override public void run() {
+                            bypassPending.set(false);
+                            if (!resumed) return;
+                            powerState = result;
+                            applyPowerState();
+                            if (!confirmed) toast("旁路充电切换失败，已按系统实际状态显示");
+                        }
+                    });
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            bypassPending.set(false);
+            applyPowerState();
+        }
+    }
+
+    private static void sleepQuiet(long ms) {
+        try { Thread.sleep(ms); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+    }
+
+    /** 刷新息屏挂机/旁路充电卡片：旁路状态、充电状态、当前耗电功率全部按系统实时返回反显。 */
+    private void applyPowerState() {
+        if (hangBtn == null || bypassSwitch == null || bypassBadge == null || chargeBadge == null
+                || powerBox == null || powerVal == null || powerSub == null) return;
+        final PowerMonitor.State st = powerState;
+        final boolean bypassOn = st.bypassKnown && st.bypass;
+        final boolean pendingB = bypassPending.get();
+        final boolean pendingH = hangupPending.get();
+
+        // 息屏挂机卡（一次性触发按钮，无状态反显）
+        hangBtn.setEnabled(rootGranted && !pendingH);
+        if (!rootGranted) {
+            hangTip.setText("需要 Root 授权后才能触发；请先在 KernelSU 授权并重开本应用。");
+            hangTip.setTextColor(Widgets.AMBER);
+        } else {
+            hangTip.setText(pendingH ? "正在触发息屏挂机…" : "一次性触发，不反显挂机状态；触发后按电源键亮屏恢复。");
+            hangTip.setTextColor(Widgets.SUB);
+        }
+
+        // 旁路充电开关
+        bypassSwitch.setChecked(bypassOn);
+        bypassSwitch.setEnabled(rootGranted && !pendingB);
+        bypassSwitch.setAlpha(pendingB ? 0.65f : 1f);
+
+        // 状态胶囊：旁路是否开启 + 当前是否处于充电中
+        if (st.bypassKnown) {
+            bypassBadge.setPill(st.bypass ? "旁路已开启" : "旁路未开启",
+                    st.bypass ? Widgets.BLUE : 0xFF94A3B8,
+                    st.bypass ? 0xFFEAF2FF : 0xFFF1F5F9,
+                    st.bypass ? Widgets.BLUE_LINE : 0xFFE2E8F0,
+                    st.bypass ? Widgets.BLUE_DEEP : 0xFF64748B);
+        } else {
+            bypassBadge.setPill(rootGranted ? "旁路检测中…" : "旁路状态未知",
+                    0xFF94A3B8, 0xFFF1F5F9, 0xFFE2E8F0, 0xFF64748B);
+        }
+        if (st.chargingKnown) {
+            if (st.charging) {
+                chargeBadge.setPill("充电中", Widgets.GREEN, Widgets.GREEN_BG, 0xFFBBF7D0, Widgets.GREEN);
+            } else {
+                chargeBadge.setPill("未充电", 0xFF94A3B8, 0xFFF1F5F9, 0xFFE2E8F0, 0xFF64748B);
+            }
+        } else {
+            chargeBadge.setPill("充电检测中…", 0xFF94A3B8, 0xFFF1F5F9, 0xFFE2E8F0, 0xFF64748B);
+        }
+
+        // 功率读数框
+        final int onMode = bypassOn ? 1 : 0;
+        if (onMode != powerBoxOnMode) {
+            powerBoxOnMode = onMode;
+            float radius = portrait ? 16f : 14f;
+            if (bypassOn) {
+                powerBox.setBackground(Widgets.gradient(this, 0xFFEAF2FF, 0xFFF6FAFF, radius, 0xFFB7CEFF, 1.5f));
+            } else {
+                powerBox.setBackground(Widgets.stroked(this, 0xFFF8FAFF, 0xFFE8EFFB, 1f, radius));
+            }
+        }
+        final boolean adapterSupply = st.plugged && st.inputW > 0.05f;
+        float w;
+        String top, bottom;
+        if (adapterSupply) {
+            w = st.inputW;
+            top = "适配器输入";
+            bottom = bypassOn ? "旁路直供主板" : (st.charging ? "充电中" : "未充电");
+        } else {
+            // 未插电，或插电但适配器未向主板供电（如电池保护暂停充电）：按电池放电功率显示当前耗电
+            w = st.batteryW;
+            top = "电池放电";
+            bottom = st.plugged ? "已插电未充电" : "未接电源";
+        }
+        if (w >= 0f) {
+            powerVal.setText(String.format(Locale.US, "%.1f", w));
+        } else {
+            powerVal.setText("--");
+        }
+        powerVal.setTextColor(bypassOn ? Widgets.BLUE_DEEP : Widgets.INK);
+        powerSub.setText(top + "\n" + bottom);
+        bypassTip.setText(BYPASS_TIP + (rootGranted ? "" : " Root 未授权时开关不可操作。"));
+    }
+
     // ---------- 界面构建 ----------
     private int d(float v) { return Widgets.dp(this, v); }
 
@@ -399,6 +624,171 @@ public class MainActivity extends Activity implements DisplayManager.DisplayList
         TextView t = Widgets.text(this, s, sp, color, bold);
         t.setLineSpacing(0f, 1.12f);
         return t;
+    }
+
+    private TextView featTag(String text) {
+        TextView tag = tv(text, portrait ? 13 : 12, 0xFF64748B, true);
+        tag.setBackground(Widgets.solid(this, 0xFFEEF2F8, 999f));
+        tag.setPadding(d(portrait ? 11 : 10), d(portrait ? 4 : 3), d(portrait ? 11 : 10), d(portrait ? 4 : 3));
+        return tag;
+    }
+
+    /** 息屏挂机卡：一次性触发联想系统息屏挂机（只触发，无状态反显）。 */
+    private LinearLayout buildHangupCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(Widgets.stroked(this, Widgets.CARD, Widgets.LINE, 1.5f, 20f));
+        int padH = portrait ? 24 : 22, padV = portrait ? 24 : 20;
+        card.setPadding(d(padH), d(padV), d(padH), d(padV));
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(tv("息屏挂机", portrait ? 22 : 18, Widgets.INK, true));
+        LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tagLp.leftMargin = d(portrait ? 10 : 9);
+        head.addView(featTag("联想系统"), tagLp);
+        card.addView(head, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView desc = tv("触发联想系统「息屏挂机」：只熄灭内置屏面板，系统与后台任务继续保持运行，外接屏不受影响；按电源键亮屏即可回到原界面。",
+                portrait ? 15.5f : 13.5f, Widgets.SUB, false);
+        desc.setLineSpacing(0f, 1.28f);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dlp.topMargin = d(portrait ? 10 : 8);
+        card.addView(desc, dlp);
+
+        if (!portrait) {
+            // 横屏与旁路卡等高：弹性留白把底部触发行推到卡片底部
+            card.addView(new View(this), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        }
+
+        LinearLayout foot = new LinearLayout(this);
+        foot.setOrientation(LinearLayout.HORIZONTAL);
+        foot.setGravity(Gravity.CENTER_VERTICAL);
+        hangTip = tv("", portrait ? 14.5f : 12.5f, Widgets.SUB, false);
+        hangTip.setLineSpacing(0f, 1.25f);
+        foot.addView(hangTip, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        hangBtn = new Widgets.PrimaryButton(this, "触发息屏挂机", portrait ? 16.5f : 14.5f,
+                portrait ? 24 : 22, portrait ? 15 : 12, portrait ? 16 : 14);
+        hangBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { onHangupClicked(); }
+        });
+        LinearLayout.LayoutParams hblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hblp.leftMargin = d(14);
+        foot.addView(hangBtn, hblp);
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        flp.topMargin = d(portrait ? 16 : 14);
+        card.addView(foot, flp);
+        return card;
+    }
+
+    /** 旁路充电卡：开关反显旁路状态，同时显示旁路与否、是否充电与当前耗电功率。 */
+    private LinearLayout buildBypassCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(Widgets.stroked(this, Widgets.CARD, Widgets.LINE, 1.5f, 20f));
+        int padH = portrait ? 24 : 22, padV = portrait ? 24 : 20;
+        card.setPadding(d(padH), d(padV), d(padH), d(padV));
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(tv("旁路充电", portrait ? 22 : 18, Widgets.INK, true));
+        LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tagLp.leftMargin = d(portrait ? 10 : 9);
+        head.addView(featTag("联想自带"), tagLp);
+        head.addView(new View(this), new LinearLayout.LayoutParams(0, d(1), 1f));
+
+        LinearLayout badges = new LinearLayout(this);
+        badges.setOrientation(LinearLayout.HORIZONTAL);
+        badges.setGravity(Gravity.CENTER_VERTICAL);
+        bypassBadge = new Widgets.PillView(this, true, portrait ? 15 : 12.5f,
+                portrait ? 13 : 11, portrait ? 5.5f : 4.5f);
+        chargeBadge = new Widgets.PillView(this, true, portrait ? 15 : 12.5f,
+                portrait ? 13 : 11, portrait ? 5.5f : 4.5f);
+        badges.addView(bypassBadge);
+        LinearLayout.LayoutParams cblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cblp.leftMargin = d(8);
+        badges.addView(chargeBadge, cblp);
+        head.addView(badges);
+        card.addView(head, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView desc = tv("开启后充电器绕过电池直接为主板供电，减少电池充电发热；开关与状态按系统实时返回反显。",
+                portrait ? 15.5f : 13.5f, Widgets.SUB, false);
+        desc.setLineSpacing(0f, 1.28f);
+        row.addView(desc, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        bypassSwitch = new Widgets.SwitchView(this, portrait ? 96 : 86, portrait ? 54 : 48);
+        bypassSwitch.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { onBypassClicked(); }
+        });
+        LinearLayout.LayoutParams swlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        swlp.leftMargin = d(14);
+        row.addView(bypassSwitch, swlp);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowLp.topMargin = d(portrait ? 8 : 6);
+        card.addView(row, rowLp);
+
+        powerBox = new LinearLayout(this);
+        powerBox.setOrientation(LinearLayout.HORIZONTAL);
+        powerBox.setGravity(Gravity.CENTER_VERTICAL);
+        powerBox.setPadding(d(portrait ? 16 : 14), d(portrait ? 13 : 10),
+                d(portrait ? 16 : 14), d(portrait ? 13 : 10));
+        powerBox.setBackground(Widgets.stroked(this, 0xFFF8FAFF, 0xFFE8EFFB, 1f, portrait ? 16f : 14f));
+        LinearLayout left = new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
+        left.addView(tv("当前耗电功率", portrait ? 14 : 12, Widgets.MUTED, false),
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout valRow = new LinearLayout(this);
+        valRow.setOrientation(LinearLayout.HORIZONTAL);
+        valRow.setGravity(Gravity.BOTTOM);
+        powerVal = tv("--", portrait ? 30 : 24, Widgets.INK, true);
+        powerVal.setSingleLine(true);
+        powerVal.setLineSpacing(0f, 1.0f);
+        valRow.addView(powerVal, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView unit = tv("W", portrait ? 16 : 13, Widgets.SUB, true);
+        unit.setSingleLine(true);
+        LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ulp.leftMargin = d(4);
+        ulp.bottomMargin = d(portrait ? 5 : 3);
+        valRow.addView(unit, ulp);
+        LinearLayout.LayoutParams vrlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vrlp.topMargin = d(portrait ? 4 : 2);
+        left.addView(valRow, vrlp);
+        powerBox.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        powerSub = tv("--", portrait ? 14.5f : 12.5f, Widgets.SUB, true);
+        powerSub.setGravity(Gravity.END);
+        powerSub.setLineSpacing(0f, 1.25f);
+        powerBox.addView(powerSub, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pblp.topMargin = d(portrait ? 14 : 12);
+        card.addView(powerBox, pblp);
+
+        bypassTip = tv("", portrait ? 14.5f : 12, Widgets.SUB, false);
+        bypassTip.setLineSpacing(0f, 1.3f);
+        LinearLayout.LayoutParams btplp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        btplp.topMargin = d(portrait ? 12 : 10);
+        card.addView(bypassTip, btplp);
+        return card;
     }
 
     private void rebuildUi() {
@@ -650,14 +1040,24 @@ public class MainActivity extends Activity implements DisplayManager.DisplayList
         tlp.topMargin = d(portrait ? 12 : 10);
         badgeCard.addView(tipText, tlp);
 
-        // D-pad 焦点顺序：大开关 → 重启/重新拉起 → 透明度滑杆
+        // 电源与挂机卡片（横屏两卡并排、竖屏两卡单列）
+        LinearLayout hangCard = buildHangupCard();
+        LinearLayout bypassCard = buildBypassCard();
+
+        // D-pad 焦点顺序：大开关 → 重启/重新拉起 → 透明度滑杆 → 触发息屏挂机 → 旁路充电开关
         heroSwitch.setId(View.generateViewId());
         actionBtn.setId(View.generateViewId());
         slider.setId(View.generateViewId());
+        hangBtn.setId(View.generateViewId());
+        bypassSwitch.setId(View.generateViewId());
         heroSwitch.setNextFocusDownId(actionBtn.getId());
         actionBtn.setNextFocusUpId(heroSwitch.getId());
         actionBtn.setNextFocusDownId(slider.getId());
         slider.setNextFocusUpId(actionBtn.getId());
+        slider.setNextFocusDownId(hangBtn.getId());
+        hangBtn.setNextFocusUpId(slider.getId());
+        hangBtn.setNextFocusDownId(bypassSwitch.getId());
+        bypassSwitch.setNextFocusUpId(hangBtn.getId());
 
         // 排布：横屏两栏（左 1.34 : 右 1），竖屏单列
         final LinearLayout leftCol;
@@ -666,6 +1066,8 @@ public class MainActivity extends Activity implements DisplayManager.DisplayList
             root.addView(heroCard, marginTopLp(d(portrait ? 20 : 16), 0, 0));
             root.addView(daemonCard, marginTopLp(d(18), 0, 0));
             root.addView(badgeCard, marginTopLp(d(18), 0, 0));
+            root.addView(hangCard, marginTopLp(d(18), 0, 0));
+            root.addView(bypassCard, marginTopLp(d(18), 0, 0));
             leftCol = null; rightCol = null;
         } else {
             LinearLayout columns = new LinearLayout(this);
@@ -709,6 +1111,22 @@ public class MainActivity extends Activity implements DisplayManager.DisplayList
                     }
                 }
             });
+
+            // 横屏：息屏挂机 / 旁路充电两卡并排、等高
+            LinearLayout featRow = new LinearLayout(this);
+            featRow.setOrientation(LinearLayout.HORIZONTAL);
+            featRow.setBaselineAligned(false);
+            LinearLayout.LayoutParams hclp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 0.92f);
+            featRow.addView(hangCard, hclp);
+            LinearLayout.LayoutParams bclp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1.08f);
+            bclp.leftMargin = d(18);
+            featRow.addView(bypassCard, bclp);
+            LinearLayout.LayoutParams frlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            frlp.topMargin = d(18);
+            root.addView(featRow, frlp);
         }
 
         // 更多配置（只读预留卡）
@@ -831,7 +1249,10 @@ public class MainActivity extends Activity implements DisplayManager.DisplayList
         mLabel1 = mLabel2 = mLabel3 = mVal1 = mVal2 = mVal3 = mSub1 = mSub2 = mSub3 = null;
         hintText = alertText = noteText = null; actionBtn = null;
         iconNative = iconPointer = null; opacityValue = tipText = null; slider = null;
+        hangBtn = null; hangTip = null; bypassSwitch = null; bypassBadge = null; chargeBadge = null;
+        powerBox = null; powerVal = null; powerSub = null; bypassTip = null;
         heroMode = -1;
+        powerBoxOnMode = -1;
         rebuildUi();
     }
 
@@ -979,6 +1400,8 @@ public class MainActivity extends Activity implements DisplayManager.DisplayList
         iconNative.setAlpha(opacity);
         iconPointer.setAlpha(opacity);
         slider.setValue(opacity);
+
+        applyPowerState();
     }
 
     private void setMetric(TextView val, TextView sub, String v, String s, int valColor, int subColor) {

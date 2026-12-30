@@ -295,16 +295,21 @@ final class Widgets {
         }
     }
 
-    /** 大开关（总开关）：118x66dp / 竖屏 124x70dp，蓝底白钮，获焦时画蓝色焦点框。 */
+    /** 开关（总开关 / 旁路充电开关）：蓝底白钮，获焦时画蓝色焦点框；禁用态灰轨道浅钮。 */
     static final class SwitchView extends View {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private boolean checked;
+        private boolean enabled = true;
         private final int wDp, hDp;
 
         SwitchView(Context c, boolean portrait) {
+            this(c, portrait ? 124 : 118, portrait ? 70 : 66);
+        }
+
+        SwitchView(Context c, int wDp, int hDp) {
             super(c);
-            wDp = portrait ? 124 : 118;
-            hDp = portrait ? 70 : 66;
+            this.wDp = wDp;
+            this.hDp = hDp;
             setClickable(true);
             setFocusable(true);
             setDefaultFocusHighlightEnabled(false);
@@ -320,6 +325,28 @@ final class Widgets {
 
         boolean isChecked() {
             return checked;
+        }
+
+        @Override public void setEnabled(boolean e) {
+            if (enabled != e) {
+                enabled = e;
+                setFocusable(e);
+                if (!e && isFocused()) clearFocus();
+                invalidate();
+            }
+        }
+
+        @Override public boolean isEnabled() {
+            return enabled;
+        }
+
+        @Override public boolean performClick() {
+            if (!enabled) return false;
+            return super.performClick();
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            return enabled && super.onTouchEvent(e);
         }
 
         @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
@@ -342,18 +369,23 @@ final class Widgets {
             float r = track.height() / 2f;
             p.setShader(null);
             p.setStyle(Paint.Style.FILL);
-            p.setColor(checked ? BLUE : 0xFFCBD5E1);
+            p.setColor(!enabled ? 0xFFE8EDF5 : (checked ? BLUE : 0xFFCBD5E1));
             canvas.drawRoundRect(track, r, r, p);
 
             float kr = track.height() / 2f - pad;
             float kx = checked ? track.right - pad - kr : track.left + pad + kr;
             float ky = track.centerY();
-            p.setColor(Color.WHITE);
-            p.setShadowLayer(dp(getContext(), 5), 0, dp(getContext(), 2), 0x380F172A);
-            canvas.drawCircle(kx, ky, kr, p);
-            p.clearShadowLayer();
+            p.setColor(enabled ? Color.WHITE : 0xFFF8FAFC);
+            if (enabled) {
+                p.setShadowLayer(dp(getContext(), 5), 0, dp(getContext(), 2), 0x380F172A);
+                canvas.drawCircle(kx, ky, kr, p);
+                p.clearShadowLayer();
+            } else {
+                p.clearShadowLayer();
+                canvas.drawCircle(kx, ky, kr, p);
+            }
 
-            if (isFocused()) {
+            if (isFocused() && enabled) {
                 // 与外轨同心、完整可见的蓝色胶囊焦点环（中间留白，不与蓝色轨道糊在一起）
                 p.setStyle(Paint.Style.STROKE);
                 float sw = dp(getContext(), 2.6f);
@@ -445,6 +477,135 @@ final class Widgets {
             float baseline = h / 2f - (fm.ascent + fm.descent) / 2f;
             float tx = (w - p.measureText(label)) / 2f;
             canvas.drawText(label, tx, baseline, p);
+        }
+    }
+
+    /** 主操作按钮（触发息屏挂机）：蓝色渐变胶囊 + 白色月牙图标 + 文字，获焦蓝色焦点环，禁用灰底灰字。 */
+    static final class PrimaryButton extends View {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float textSp, padH, padV, radiusDp;
+        private final int iconDp;
+        private String label = "";
+        private boolean enabled = true;
+
+        PrimaryButton(Context c, String text, float textSp, float padH, float padV, float radiusDp) {
+            super(c);
+            this.label = text;
+            this.textSp = textSp;
+            this.padH = padH;
+            this.padV = padV;
+            this.radiusDp = radiusDp;
+            this.iconDp = textSp >= 16f ? 20 : 17;
+            setClickable(true);
+            setFocusable(true);
+            setDefaultFocusHighlightEnabled(false);
+            setLayerType(LAYER_TYPE_SOFTWARE, null);
+        }
+
+        void setLabel(String s) {
+            if (!label.equals(s)) {
+                label = s;
+                requestLayout();
+                invalidate();
+            }
+        }
+
+        @Override public void setEnabled(boolean e) {
+            if (enabled != e) {
+                enabled = e;
+                setFocusable(e);
+                if (!e && isFocused()) clearFocus();
+                invalidate();
+            }
+        }
+
+        @Override public boolean isEnabled() {
+            return enabled;
+        }
+
+        @Override public boolean performClick() {
+            if (!enabled) return false;
+            return super.performClick();
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            return enabled && super.onTouchEvent(e);
+        }
+
+        @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            p.setTextSize(sp(getContext(), textSp));
+            p.setTypeface(tf(true));
+            float tw = p.measureText(label);
+            Paint.FontMetrics fm = p.getFontMetrics();
+            float th = fm.descent - fm.ascent;
+            float ringPad = dp(getContext(), 4);
+            float icon = dp(getContext(), iconDp);
+            float gap = dp(getContext(), 7);
+            int w = (int) Math.ceil(tw + icon + gap + dp(getContext(), padH) * 2f + ringPad * 2f);
+            int h = (int) Math.ceil(Math.max(dp(getContext(), 44), th + dp(getContext(), padV) * 2f) + ringPad * 2f);
+            setMeasuredDimension(resolveSize(w, widthMeasureSpec),
+                    resolveSize(Math.max(h, dp(getContext(), 48)), heightMeasureSpec));
+        }
+
+        @Override protected void onFocusChanged(boolean gainFocus, int direction, android.graphics.Rect previouslyFocusedRect) {
+            super.onFocusChanged(gainFocus, direction, previouslyFocusedRect);
+            invalidate();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            float w = getWidth(), h = getHeight();
+            float ringPad = dp(getContext(), 4);
+            RectF track = new RectF(ringPad, ringPad, w - ringPad, h - ringPad);
+            float r = dp(getContext(), radiusDp);
+            p.setShader(null);
+            p.setStyle(Paint.Style.FILL);
+            p.clearShadowLayer();
+            if (enabled) {
+                p.setShader(new LinearGradient(track.left, track.top, track.right, track.bottom,
+                        0xFF2B6BFF, 0xFF4E86FF, Shader.TileMode.CLAMP));
+                p.setShadowLayer(dp(getContext(), 6), 0, dp(getContext(), 3), 0x3D2B6BFF);
+                canvas.drawRoundRect(track, r, r, p);
+                p.clearShadowLayer();
+                p.setShader(null);
+            } else {
+                p.setColor(0xFFE2E8F0);
+                canvas.drawRoundRect(track, r, r, p);
+            }
+
+            p.setTypeface(tf(true));
+            p.setTextSize(sp(getContext(), textSp));
+            Paint.FontMetrics fm = p.getFontMetrics();
+            float baseline = track.centerY() - (fm.ascent + fm.descent) / 2f;
+            float iconSize = dp(getContext(), iconDp);
+            float gap = dp(getContext(), 7);
+            float textW = p.measureText(label);
+            float contentW = iconSize + gap + textW;
+            float startX = track.left + (track.width() - contentW) / 2f;
+            int fg = enabled ? Color.WHITE : 0xFF94A3B8;
+
+            // 白色月牙图标（Path 两个圆差集）
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(fg);
+            float cx = startX + iconSize * 0.5f, cy = track.centerY(), mr = iconSize * 0.46f;
+            Path outer = new Path();
+            outer.addCircle(cx, cy, mr, Path.Direction.CW);
+            Path inner = new Path();
+            inner.addCircle(cx + mr * 0.42f, cy - mr * 0.30f, mr * 0.82f, Path.Direction.CW);
+            Path crescent = new Path();
+            crescent.op(outer, inner, Path.Op.DIFFERENCE);
+            canvas.drawPath(crescent, p);
+
+            p.setColor(fg);
+            canvas.drawText(label, startX + iconSize + gap, baseline, p);
+
+            if (isFocused() && enabled) {
+                p.setStyle(Paint.Style.STROKE);
+                float sw = dp(getContext(), 2.6f);
+                p.setStrokeWidth(sw);
+                p.setColor(BLUE);
+                float half = sw / 2f;
+                canvas.drawRoundRect(new RectF(half, half, w - half, h - half), r + ringPad, r + ringPad, p);
+            }
         }
     }
 
