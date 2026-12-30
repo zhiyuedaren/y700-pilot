@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>y700-pilot App UI 设计稿 v0.1</title>
+<style>
+  :root{
+    --blue:#2B6BFF; --blue-deep:#1A47B8; --blue-soft:#EEF4FF; --blue-line:#C9DAFF;
+    --ink:#16233B; --sub:#5A6B87; --muted:#8593A9; --line:#E4EAF4;
+    --bg:#F3F7FD; --card:#FFFFFF;
+    --green:#0D9488; --green-bg:#ECFDF9;
+    --amber:#D97706; --amber-bg:#FFF8EB; --amber-line:#FDE3B5;
+    --red:#DC2626;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;line-height:1.6;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1260px;margin:0 auto;padding:34px 30px 60px}
+
+  /* Review page header */
+  .hero{background:linear-gradient(135deg,#1D4ED8,#2B6BFF 62%,#5B96FF);color:#fff;border-radius:24px;padding:28px 34px;box-shadow:0 14px 32px rgba(43,107,255,.16)}
+  .hero .tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.3);border-radius:999px;padding:2px 12px;font-size:12px;font-weight:600;margin-bottom:10px}
+  .hero h1{margin:0 0 8px;font-size:30px;font-weight:800}
+  .hero p{margin:0;font-size:15px;color:#EAF1FF}
+  .hero .pts{display:flex;flex-wrap:wrap;gap:9px;margin-top:16px}
+  .hero .pt{background:rgba(255,255,255,.15);border-radius:8px;padding:4px 11px;font-size:13px;font-weight:600}
+
+  section{margin-top:34px}
+  .sec-head{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+  .sec-num{background:var(--blue);color:#fff;font-weight:800;font-size:13px;border-radius:8px;padding:2px 10px}
+  .sec-head h2{margin:0;font-size:22px;font-weight:800}
+  .sec-desc{margin:0 0 18px;color:var(--sub);font-size:14px}
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:26px;box-shadow:0 4px 14px rgba(20,40,80,.03)}
+
+  /* Device bezel & Android screen */
+  .shot-block{margin-bottom:34px}
+  .shot-block:last-child{margin-bottom:0}
+  .shot-title{display:flex;align-items:center;justify-content:space-between;margin:0 4px 12px}
+  .shot-title h3{margin:0;font-size:18px;font-weight:800;display:flex;align-items:center;gap:10px}
+  .shot-title .meta{font-size:13px;color:var(--sub)}
+  .dot{width:9px;height:9px;border-radius:50%;display:inline-block}
+  .dot.g{background:#10B981}.dot.s{background:#94A3B8}.dot.a{background:#F59E0B}
+  .bezel{background:linear-gradient(145deg,#27354D,#172133);border-radius:34px;padding:14px 14px 16px;box-shadow:0 18px 40px rgba(20,35,70,.14),inset 0 1px 0 rgba(255,255,255,.12);position:relative}
+  .bezel::before{content:"";position:absolute;top:4px;left:50%;transform:translateX(-50%);width:5px;height:5px;border-radius:50%;background:#0B1322}
+  .screen{background:#F3F6FB;border-radius:22px;overflow:hidden;padding:0 34px 24px;min-height:730px;display:flex;flex-direction:column}
+
+  /* Android status bar */
+  .statusbar{height:32px;display:flex;align-items:center;justify-content:space-between;font-size:12px;color:#475569;padding:0 4px;font-weight:600}
+  .statusbar .sicons{display:flex;align-items:center;gap:10px;color:#334155}
+
+  /* App bar */
+  .appbar{height:62px;display:flex;align-items:center;justify-content:space-between;margin-bottom:18px}
+  .brand{display:flex;align-items:center;gap:13px}
+  .app-logo{width:44px;height:44px;border-radius:13px;background:linear-gradient(145deg,#2B6BFF,#4E86FF);display:flex;align-items:center;justify-content:center;box-shadow:0 6px 14px rgba(43,107,255,.28)}
+  .brand-name{font-size:24px;font-weight:800;letter-spacing:-.3px;line-height:1.15}
+  .brand-sub{font-size:13px;color:var(--sub)}
+  .root-pill{display:flex;align-items:center;gap:7px;padding:7px 14px;border-radius:999px;font-size:13px;font-weight:700}
+  .root-pill.ok{background:#ECFDF5;color:#047857;border:1px solid #BBF7D0}
+  .root-pill.no{background:#FFF7ED;color:#C2410C;border:1px solid #FED7AA}
+  .root-pill .rd{width:8px;height:8px;border-radius:50%}
+
+  /* Main grid */
+  .ui-grid{display:grid;grid-template-columns:1.34fr 1fr;gap:18px}
+  .col-stack{display:flex;flex-direction:column;gap:16px}
+  .col-stack > .u-card:last-child{flex:1;display:flex;flex-direction:column}
+  .col-stack .d-foot{margin-top:auto;padding-top:14px}
+  .u-card{background:#fff;border:1.5px solid var(--line);border-radius:20px;padding:22px 24px;box-shadow:0 3px 10px rgba(25,45,90,.025)}
+
+  /* Hero master switch */
+  .hero-card{display:flex;align-items:center;justify-content:space-between;min-height:162px;padding:24px 28px;border-radius:22px}
+  .hero-card.on{background:linear-gradient(135deg,#E7F0FF,#F5F9FF);border-color:#A9C6FF;box-shadow:0 10px 24px rgba(43,107,255,.09)}
+  .hero-card.off{background:#FFFFFF;border-color:#E4EAF4}
+  .hero-card.err{background:linear-gradient(135deg,#FFFBEB,#FFFDF7);border-color:#FCD98A}
+  .hc-kicker{font-size:14px;font-weight:700;color:var(--sub);display:flex;align-items:center;gap:8px}
+  .hc-state{font-size:38px;font-weight:800;line-height:1.18;margin:5px 0 6px;letter-spacing:-.6px}
+  .hero-card.on .hc-state{color:var(--blue-deep)}
+  .hero-card.off .hc-state{color:#334155}
+  .hero-card.err .hc-state{color:#B45309}
+  .hc-desc{font-size:14px;color:var(--sub)}
+  .big-switch{width:118px;height:66px;border-radius:999px;position:relative;flex-shrink:0;transition:background .2s;cursor:pointer;border:none}
+  .big-switch .knob{position:absolute;top:6px;width:54px;height:54px;border-radius:50%;background:#fff;box-shadow:0 3px 10px rgba(15,23,42,.22);transition:left .2s}
+  .big-switch.on{background:var(--blue)}
+  .big-switch.on .knob{left:58px}
+  .big-switch.off{background:#CBD5E1}
+  .big-switch.off .knob{left:6px}
+
+  /* Daemon card */
+  .d-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}
+  .d-title{font-size:18px;font-weight:800;display:flex;align-items:center;gap:10px}
+  .st-badge{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:4px 12px;font-size:13px;font-weight:700}
+  .st-badge.ok{background:var(--green-bg);color:var(--green)}
+  .st-badge.off{background:#F1F5F9;color:#64748B}
+  .st-badge.err{background:#FEF3C7;color:#B45309}
+  .metrics{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}
+  .metric{background:#F8FAFF;border:1px solid #E8EFFB;border-radius:14px;padding:12px 14px}
+  .m-label{font-size:12px;color:var(--muted);margin-bottom:3px}
+  .m-val{font-size:18px;font-weight:800;color:var(--ink)}
+  .m-val.blue{color:var(--blue-deep)}
+  .m-val.muted{color:#94A3B8}
+  .m-sub{font-size:12px;color:var(--sub);font-weight:500;margin-left:4px}
+  .d-foot{margin-top:14px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .d-note{font-size:12.5px;color:var(--sub);line-height:1.5}
+  .btn-sm{background:#fff;border:1.5px solid var(--blue-line);color:var(--blue);font-weight:700;font-size:13px;border-radius:10px;padding:7px 14px;cursor:pointer;white-space:nowrap}
+  .btn-sm:disabled{border-color:#E2E8F0;color:#94A3B8;cursor:not-allowed}
+  .btn-amber{background:var(--amber);color:#fff;border:none;border-radius:11px;padding:8px 16px;font-weight:700;font-size:13px;cursor:pointer;white-space:nowrap}
+  .alert-line{margin-top:12px;background:#FEF3C7;border:1px solid #FDE68A;color:#92400E;border-radius:12px;padding:9px 12px;font-size:12.5px;font-weight:600;display:flex;justify-content:space-between;align-items:center;gap:10px}
+
+  /* Badge card */
+  .badge-card{flex:1;display:flex;flex-direction:column}
+  .b-preview{margin-top:14px;background:linear-gradient(150deg,#D8E6FF,#F0F5FF);border:2px solid #334155;border-radius:14px;height:142px;position:relative;overflow:hidden;padding:14px}
+  .b-preview.darkbg{background:linear-gradient(150deg,#1E2B45,#2E4470);border-color:#0F172A}
+  .bp-label{font-size:11px;font-weight:700;color:#5870A0}
+  .darkbg .bp-label{color:#B9CBF0}
+  .bp-tiles{display:flex;gap:10px;margin-top:18px}
+  .bp-tile{width:58px;height:40px;border-radius:9px;background:rgba(255,255,255,.86);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#5B74A8}
+  .bp-tile.sel{border:2.5px solid var(--blue)}
+  .bp-badge{position:absolute;right:12px;top:12px}
+  .b-swatches{display:flex;gap:12px;margin-top:12px}
+  .swatch{flex:1;background:#F8FAFF;border:1px solid #E8EFFB;border-radius:13px;padding:10px 12px;display:flex;align-items:center;gap:10px}
+  .swatch .st{font-size:13px;font-weight:700;color:var(--ink)}
+  .swatch .ss{font-size:11px;color:var(--sub)}
+  .slider-wrap{margin-top:16px}
+  .slider-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+  .slider-top b{font-size:15px}
+  .slider-val{font-size:20px;font-weight:800;color:var(--blue)}
+  input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:8px;border-radius:99px;background:linear-gradient(to right,var(--blue) var(--pct,72%),#E2E8F0 var(--pct,72%));outline:none;margin:8px 0 4px}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:26px;height:26px;border-radius:50%;background:#fff;border:4px solid var(--blue);box-shadow:0 2px 8px rgba(43,107,255,.3);cursor:pointer}
+  .range-scale{display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted)}
+  .b-tip{font-size:12px;color:var(--sub);margin-top:10px;line-height:1.5}
+
+  /* More settings reserved */
+  .more-card{margin-top:18px;background:#FAFCFF;border:1.5px dashed #C9D8F0;border-radius:20px;padding:18px 24px}
+  .more-top{display:flex;align-items:center;justify-content:space-between}
+  .more-left{display:flex;align-items:center;gap:11px}
+  .more-title{font-size:17px;font-weight:800;color:#3B4E6E}
+  .tag-later{font-size:12px;font-weight:700;color:#64748B;background:#E9EFF8;border-radius:999px;padding:3px 11px}
+  .more-sub{font-size:13px;color:var(--sub);margin-top:2px}
+  .chips{display:flex;flex-wrap:wrap;gap:10px}
+  .chip-off{display:inline-flex;align-items:center;gap:6px;background:#F1F5FA;color:#8A99B0;font-size:13px;font-weight:600;border-radius:10px;padding:7px 12px;border:1px solid #E6EDF7}
+  .link-more{font-size:13px;color:#8A99B0;font-weight:600}
+
+  /* Interactive preview */
+  .ctrl-row{display:flex;flex-wrap:wrap;gap:18px;align-items:center;margin-bottom:20px;background:#F8FBFF;border:1px solid var(--line);border-radius:14px;padding:14px 18px}
+  .ctrl-item{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:700}
+  .seg{display:inline-flex;background:#E8EFFB;border-radius:11px;padding:3px}
+  .seg button{border:none;background:transparent;padding:7px 14px;border-radius:9px;font-size:13px;font-weight:700;color:var(--sub);cursor:pointer}
+  .seg button.active{background:#fff;color:var(--blue);box-shadow:0 2px 6px rgba(30,50,90,.1)}
+  .dual{display:grid;grid-template-columns:1fr 1fr;gap:22px}
+  .mon-label{display:flex;align-items:center;justify-content:space-between;font-size:14px;font-weight:800;margin-bottom:8px}
+  .target-tag{font-size:12px;color:#fff;background:var(--blue);border-radius:999px;padding:2px 10px;font-weight:700}
+  .monitor{aspect-ratio:16/9;border-radius:16px;border:4px solid #26364F;position:relative;overflow:hidden;padding:20px;transition:box-shadow .2s,border-color .2s}
+  .monitor.target{border-color:var(--blue);box-shadow:0 0 0 4px rgba(43,107,255,.16)}
+  .monitor.m-tab{background:linear-gradient(155deg,#D9E8FF,#F3F7FF)}
+  .monitor.m-ext{background:linear-gradient(155deg,#1D2C47,#314A78)}
+  .mon-ui-txt{font-size:13px;font-weight:700;color:#5A72A3}
+  .m-ext .mon-ui-txt{color:#BFD0F2}
+  .cards-row{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:22px;max-width:74%}
+  .app-card-fake{height:64px;border-radius:12px;background:rgba(255,255,255,.92);box-shadow:0 4px 10px rgba(20,40,90,.08);display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:#5A72A3}
+  .app-card-fake.focused{border:3px solid var(--blue);color:var(--blue-deep);box-shadow:0 0 0 4px rgba(43,107,255,.16)}
+  .mon-cursor{position:absolute;left:48%;top:46%}
+  .mon-cursor .rip{position:absolute;left:-13px;top:-13px;width:42px;height:42px;border-radius:50%;border:2px solid rgba(43,107,255,.4);background:rgba(43,107,255,.1)}
+  .mon-badge{position:absolute;right:18px;top:18px}
+
+  /* Fixed key table */
+  table.keys{width:100%;border-collapse:collapse;font-size:14px;background:#fff;border-radius:14px;overflow:hidden}
+  table.keys th{background:#F3F7FF;color:#1F3F7A;font-weight:800;text-align:left;padding:13px 16px;border-bottom:2px solid #DCE8FF;font-size:13.5px}
+  table.keys td{padding:12px 16px;border-bottom:1px solid var(--line);vertical-align:top;color:var(--sub)}
+  table.keys tr:last-child td{border-bottom:none}
+  table.keys td:first-child{color:var(--ink);font-weight:700;white-space:nowrap}
+  table.keys td b{color:var(--ink)}
+  .fix-pill{display:inline-block;background:var(--blue-soft);color:var(--blue-deep);font-size:12px;font-weight:700;border-radius:7px;padding:1px 8px;margin-right:6px}
+  .empty-pill{display:inline-block;background:#F1F5F9;color:#64748B;font-size:12px;font-weight:700;border-radius:7px;padding:1px 8px}
+  .table-note{font-size:13px;color:var(--sub);margin-top:12px;line-height:1.7}
+
+  /* Questions */
+  .q-list{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .q-card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:18px 20px}
+  .q-card h4{margin:0 0 6px;font-size:15.5px;color:var(--blue-deep)}
+  .q-card p{margin:0;font-size:13.5px;color:var(--sub)}
+  footer{margin-top:34px;text-align:center;color:var(--muted);font-size:12px}
+  @media(max-width:980px){.ui-grid,.dual,.q-list{grid-template-columns:1fr}.screen{padding:0 18px 20px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="hero">
+    <div class="tag">y700-pilot · App UI 设计稿 v0.1（评审稿）</div>
+    <h1>第一版 App：极简单页 · 只做三件事</h1>
+    <p>大开关控制路由与守护进程、实时显示守护存活状态、调整右上角模式图标透明度。其余入口收进预留区，第一版快捷键固定、不提供自定义界面。</p>
+    <div class="pts">
+      <span class="pt">跨屏路由大开关</span>
+      <span class="pt">守护存活状态显示</span>
+      <span class="pt">角标透明度调节</span>
+      <span class="pt">更多配置预留（后续开放）</span>
+      <span class="pt">第一版固定按键操作</span>
+    </div>
+  </header>
+
+  <!-- 01 三种状态 -->
+  <section>
+    <div class="sec-head"><span class="sec-num">01</span><h2>主界面高保真稿（横屏平板 16:10，三种状态）</h2></div>
+    <p class="sec-desc">单页无底部 Tab，一屏看完所有第一版功能。三张卡片/滑杆里的开关与透明度滑杆可直接拖动体验。竖屏或窗口变窄时布局自动收为单列。</p>
+    <div id="static-shots"></div>
+  </section>
+
+  <!-- 02 角标与双屏效果联动预览 -->
+  <section>
+    <div class="sec-head"><span class="sec-num">02</span><h2>角标透明度与目标屏效果预览（辅助理解，非 App 页面）</h2></div>
+    <p class="sec-desc">模拟遥控器路由开启后的屏幕效果：角标只画在「当前目标屏」的右上角；总开关关闭时角标与光标全部消失。此演示区用于确认第一版透明度效果和角标图标样式。</p>
+    <div class="panel">
+      <div class="ctrl-row">
+        <div class="ctrl-item">路由总开关
+          <div class="seg" id="seg-power"><button class="active" data-v="on">开启</button><button data-v="off">关闭</button></div>
+        </div>
+        <div class="ctrl-item" style="min-width:260px;flex:1;max-width:360px">角标透明度
+          <input type="range" id="demo-opacity" min="20" max="100" value="90" style="flex:1">
+          <span id="demo-op-val" style="color:var(--blue);min-width:44px;text-align:right">90%</span>
+        </div>
+        <div class="ctrl-item">当前目标屏
+          <div class="seg" id="seg-target"><button class="active" data-v="tab">平板屏</button><button data-v="ext">外接屏</button></div>
+        </div>
+        <div class="ctrl-item">操作模式
+          <div class="seg" id="seg-mode"><button class="active" data-v="native">原生遥控</button><button data-v="pointer">模拟鼠标</button></div>
+        </div>
+      </div>
+
+      <div class="dual">
+        <div>
+          <div class="mon-label"><span>平板屏（内置显示）</span><span class="target-tag" id="tag-tab">当前目标屏</span></div>
+          <div class="monitor m-tab target" id="mon-tab">
+            <div class="mon-ui-txt">ZUI 桌面 / 原生应用</div>
+            <div class="cards-row">
+              <div class="app-card-fake focused" id="focus-tab">当前焦点</div>
+              <div class="app-card-fake">应用 B</div>
+              <div class="app-card-fake">应用 C</div>
+            </div>
+            <div class="mon-cursor" id="cursor-tab" style="display:none">
+              <div class="rip"></div>
+              <svg width="34" height="34" viewBox="0 0 24 24" style="position:relative"><path d="M3 2 L3 19 L7.5 15 L10.5 21 L13 19.8 L10 14 L15 14 Z" fill="#2B6BFF" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>
+            </div>
+            <div class="mon-badge" id="badge-tab"></div>
+          </div>
+        </div>
+        <div>
+          <div class="mon-label"><span>外接屏（HDMI 外接显示）</span><span class="target-tag" id="tag-ext" style="display:none">当前目标屏</span></div>
+          <div class="monitor m-ext" id="mon-ext">
+            <div class="mon-ui-txt">外接屏桌面 / 视频应用</div>
+            <div class="cards-row">
+              <div class="app-card-fake" id="focus-ext">焦点</div>
+              <div class="app-card-fake">视频 B</div>
+              <div class="app-card-fake">视频 C</div>
+            </div>
+            <div class="mon-cursor" id="cursor-ext" style="display:none">
+              <div class="rip"></div>
+              <svg width="34" height="34" viewBox="0 0 24 24" style="position:relative"><path d="M3 2 L3 19 L7.5 15 L10.5 21 L13 19.8 L10 14 L15 14 Z" fill="#2B6BFF" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>
+            </div>
+            <div class="mon-badge" id="badge-ext"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 03 第一版固定操作 -->
+  <section>
+    <div class="sec-head"><span class="sec-num">03</span><h2>第一版定死的遥控器操作（App 内只读说明，不提供修改项）</h2></div>
+    <p class="sec-desc">总开关 OFF 时全部按键恢复系统原生。以下固定操作在代码里作为首版默认映射，不在 App 第一版开放自定义快捷键界面。</p>
+    <div class="panel" style="padding:14px 18px 18px">
+      <table class="keys">
+        <thead><tr><th style="width:210px">按键 / 手势</th><th style="width:36%">原生遥控模式</th><th>模拟鼠标模式</th></tr></thead>
+        <tbody>
+          <tr><td>方向键（上下左右）</td><td>移动系统焦点到当前目标屏</td><td>移动蓝色光标（点按步进、按住加速）</td></tr>
+          <tr><td>OK 短按</td><td>确认（发送到当前目标屏）</td><td>左键点击（触点短点 + 水波反馈）</td></tr>
+          <tr><td>OK 长按</td><td>沿用原生长按行为（真机微调）</td><td>进入拖动锁（按住触点移动/拖拽）</td></tr>
+          <tr><td>返回 ‹ 短按</td><td>返回上一级（发送到当前目标屏）</td><td>返回；在滚动/拖动子状态下优先退出该子状态</td></tr>
+          <tr><td>返回 ‹ 长按 <span class="fix-pill">切模式</span></td><td>切换当前前台 App 的原生 / 鼠标模式，并按应用记忆</td><td>同左（切回原生模式并记忆）</td></tr>
+          <tr><td>菜单 ≡ 短按</td><td>菜单键发送到当前目标屏</td><td>切换滚动锁（方向键变上下滚页 / 左右横滑）</td></tr>
+          <tr><td>菜单 ≡ 长按 <span class="fix-pill">切屏</span></td><td><b>切换操控目标屏</b>（平板 ↔ 外接屏），角标随之移到新目标屏</td><td>同左（先安全复位鼠标子状态再切屏）</td></tr>
+          <tr><td>房子键短按</td><td>回当前目标屏主页</td><td>先复位鼠标子状态，再回当前目标屏主页</td></tr>
+          <tr><td>房子长按 / 语音键</td><td><span class="empty-pill">第一版留空</span>不触发操作、不弹系统语音助手（预留后续开放）</td><td>同左</td></tr>
+          <tr><td>音量 ± / 静音 / 电源</td><td>不拦截，原样走系统全局控制</td><td>同左</td></tr>
+        </tbody>
+      </table>
+      <div class="table-note">补充边界：未接外接屏或外接屏拔出时，守护自动回落到平板屏并先把未抬起的触点安全抬起；切到目标屏时若正处于鼠标模式且目标为 ZUI 桌面/SystemUI/Pilot 自身界面，强制按原生遥控显示与分发。</div>
+    </div>
+  </section>
+
+  <!-- 04 待确认点 -->
+  <section>
+    <div class="sec-head"><span class="sec-num">04</span><h2>本次评审需确认的设计点</h2></div>
+    <div class="q-list">
+      <div class="q-card"><h4>1. 页面结构是否够简？</h4><p>左上大开关卡、左下守护进程卡、右侧角标透明度卡、底部虚线「更多配置（后续开放）」预留卡。守护卡除存活外顺带显示「当前目标屏」和「当前模式」两个小指标（来自守护心跳，1s 更新），不需要也可去掉。</p></div>
+      <div class="q-card"><h4>2. 透明度范围与默认值</h4><p>暂定范围 20%～100%，默认 90%。透明度只作用于模式角标，不影响鼠标光标的可见度；两个角标图标样式固定，不提供图标选择器。</p></div>
+      <div class="q-card"><h4>3. 异常态引导（状态三）</h4><p>守护拉起失败时大开关仍为 ON（代表意图为开），守护卡给出琥珀色告警和「重新拉起」按钮；若是 KernelSU 未授权，提示去授权并提供「重新检测」。</p></div>
+      <div class="q-card"><h4>4. 预留区的呈现方式</h4><p>目前用灰锁 chips 把后续要开放的功能列出来（快捷键自定义、鼠标灵敏度、应用默认模式管理、手柄外设、日志诊断）。也可改成一条极简折叠行，减少视觉存在感。</p></div>
+    </div>
+  </section>
+
+  <footer>y700-pilot · App UI 设计稿 v0.1 · 视觉与交互定稿后再开始 App 代码实现</footer>
+</div>
+
+<script>
+const ICONS = {
+  native: function(sz){
+    return '<svg width="'+sz+'" height="'+sz+'" viewBox="0 0 48 48"><circle cx="24" cy="24" r="23" fill="#2B6BFF"/><rect x="16" y="9" width="16" height="30" rx="5" fill="none" stroke="#fff" stroke-width="2.6"/><circle cx="24" cy="19" r="3.6" fill="none" stroke="#fff" stroke-width="2.4"/><circle cx="24" cy="19" r="1.2" fill="#fff"/><line x1="20" y1="29" x2="28" y2="29" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/><line x1="20" y1="33" x2="26" y2="33" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg>';
+  },
+  pointer: function(sz){
+    return '<svg width="'+sz+'" height="'+sz+'" viewBox="0 0 48 48"><circle cx="24" cy="24" r="23" fill="#2B6BFF"/><g transform="rotate(-12 19 22)"><rect x="12" y="10" width="13" height="22" rx="3.5" fill="#fff"/><circle cx="18.5" cy="17" r="3" fill="none" stroke="#2B6BFF" stroke-width="1.8"/><line x1="15.5" y1="24" x2="21.5" y2="24" stroke="#2B6BFF" stroke-width="1.6" stroke-linecap="round"/><line x1="15.5" y1="27.5" x2="21.5" y2="27.5" stroke="#2B6BFF" stroke-width="1.6" stroke-linecap="round"/></g><path d="M26 20 L26 36 L30.5 32.2 L34 38.5 L37 37 L33.6 30.8 L39.5 30.8 Z" fill="#fff" stroke="#2B6BFF" stroke-width="2.2" stroke-linejoin="round"/></svg>';
+  },
+  logo: '<svg width="26" height="26" viewBox="0 0 48 48"><g transform="rotate(-10 22 24)"><rect x="15" y="9" width="18" height="30" rx="5.5" fill="none" stroke="#fff" stroke-width="3"/></g><circle cx="21" cy="19" r="3.2" fill="#fff"/><path d="M29 23 L29 38 L33 34.5 L36 40 L38.8 38.6 L35.8 33.2 L41 33 Z" fill="#fff"/></svg>',
+  lock: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>'
+};
+
+const SHOTS = [
+  {
+    key:'s1', badgeCls:'dot g', headTitle:'状态一 · 总开关开启，守护存活',
+    headMeta:'日常使用态：路由生效，角标常显在目标屏右上角',
+    rootOk:true, heroCls:'on', stateText:'已开启', swOn:true,
+    desc:'外设输入正按当前目标屏与模式分发，图标常显在当前目标屏右上角。',
+    badge:['ok','● 守护存活'], m1:'运行中', m1sub:'PID 12834', m1cls:'blue', m2:'平板屏', m2sub:'内置', m3:'原生遥控', m3sub:'自动',
+    note:'总开关保持开启期间，退出或划掉本 App，守护仍持续运行。', actionText:'重启守护', actionDis:false,
+    alert:'', op:90
+  },
+  {
+    key:'s2', badgeCls:'dot s', headTitle:'状态二 · 总开关关闭，守护已停止',
+    headMeta:'纯原生态：守护进程完全退出，后台无残留',
+    rootOk:true, heroCls:'off', stateText:'已关闭', swOn:false,
+    desc:'守护进程已退出，所有外设输入走系统原生通道，与未安装时一致。',
+    badge:['off','● 未运行'], m1:'已退出', m1sub:'', m1cls:'muted', m2:'—', m2sub:'', m2cls:'muted', m3:'—', m3sub:'', m3cls:'muted',
+    note:'守护进程退出后无后台守护与角标占用；拨回总开关即可重新拉起。', actionText:'重启守护', actionDis:true,
+    alert:'', op:90
+  },
+  {
+    key:'s3', badgeCls:'dot a', headTitle:'状态三 · 总开关开启，但守护拉起异常',
+    headMeta:'异常态示例：KernelSU 未授权导致守护无法启动',
+    rootOk:false, heroCls:'err', stateText:'已开启（守护异常）', swOn:true,
+    desc:'总开关意图为开启，但守护当前未运行。外设输入暂时处于原生状态。',
+    badge:['err','▲ 守护未存活'], m1:'未运行', m1sub:'', m1cls:'muted', m2:'—', m2sub:'', m2cls:'muted', m3:'—', m3sub:'', m3cls:'muted',
+    note:'获取 Root 权限后点击下方按钮即可重新拉起，无需重装应用。', actionText:'重新拉起', actionDis:false,
+    alert:'<div class="alert-line"><span>原因：未检测到 Root 权限（或 KernelSU 未授权给 Pilot）。请在 KernelSU 中授予超级用户权限后，彻底关闭并重开本应用。</span></div>',
+    op:90
+  }
+];
+
+function renderShots(){
+  const host = document.getElementById('static-shots');
+  host.innerHTML = SHOTS.map(function(s){
+    const alertHtml = s.alert ? s.alert : '';
+    return '<div class="shot-block">'
+      + '<div class="shot-title"><h3><span class="dot '+s.badgeCls.split(' ')[1]+'"></span>'+s.headTitle+'</h3><span class="meta">'+s.headMeta+'</span></div>'
+      + '<div class="bezel"><div class="screen">'
+        + '<div class="statusbar"><span>15:34</span><span class="sicons">'
+          + '<svg width="15" height="12" viewBox="0 0 24 20" fill="currentColor"><rect x="2" y="12" width="4" height="6" rx="1"/><rect x="8" y="8" width="4" height="10" rx="1"/><rect x="14" y="4" width="4" height="14" rx="1"/><rect x="20" y="1" width="3" height="17" rx="1" opacity=".35"/></svg>'
+          + '<span style="font-size:11px">100%</span></span></div>'
+        + '<div class="appbar">'
+          + '<div class="brand"><div class="app-logo">'+ICONS.logo+'</div><div><div class="brand-name">Pilot</div><div class="brand-sub">外设跨屏控制</div></div></div>'
+          + (s.rootOk ? '<div class="root-pill ok"><span class="rd" style="background:#10B981"></span>Root 已授权</div>' : '<div class="root-pill no"><span class="rd" style="background:#F97316"></span>Root 未授权</div>')
+        + '</div>'
+        + '<div class="ui-grid">'
+          + '<div class="col-stack">'
+            + '<div class="u-card hero-card '+s.heroCls+'">'
+              + '<div><div class="hc-kicker">跨屏路由总开关</div><div class="hc-state">'+s.stateText+'</div><div class="hc-desc">'+s.desc+'</div></div>'
+              + '<button class="big-switch '+(s.swOn?'on':'off')+'" id="sw-'+s.key+'" title="切换总开关"><span class="knob"></span></button>'
+            + '</div>'
+            + '<div class="u-card">'
+              + '<div class="d-head"><div class="d-title">守护进程</div><span class="st-badge '+s.badge[0]+'">'+s.badge[1]+'</span></div>'
+              + '<div class="metrics">'
+                + '<div class="metric"><div class="m-label">运行状态</div><div class="m-val '+(s.m1cls||'')+'">'+s.m1+(s.m1sub?'<span class="m-sub">'+s.m1sub+'</span>':'')+'</div></div>'
+                + '<div class="metric"><div class="m-label">当前目标屏</div><div class="m-val '+(s.m2cls||'blue')+'">'+s.m2+(s.m2sub?'<span class="m-sub">'+s.m2sub+'</span>':'')+'</div></div>'
+                + '<div class="metric"><div class="m-label">当前模式</div><div class="m-val '+(s.m3cls||'')+'">'+s.m3+(s.m3sub?'<span class="m-sub">'+s.m3sub+'</span>':'')+'</div></div>'
+              + '</div>'
+              + '<div style="margin-top:11px;background:#F5F8FF;border-radius:10px;padding:7px 12px;font-size:12px;color:#5B72A5">模式规则 <b>auto</b>：TV 应用与桌面默认原生，普通应用默认鼠标 · 长按 ‹ 手动切换</div>'
+              + (alertHtml ? alertHtml : '')
+              + '<div class="d-foot"><div class="d-note">'+s.note+'</div><button class="btn-sm" '+(s.actionDis?'disabled':'')+'>'+s.actionText+'</button></div>'
+            + '</div>'
+          + '</div>'
+          + '<div class="u-card badge-card">'
+            + '<div class="d-head" style="margin-bottom:0"><div class="d-title">模式角标</div><span class="tag-later" style="background:var(--blue-soft);color:var(--blue)">目标屏右上角常显</span></div>'
+            + '<div class="b-preview">'
+              + '<div class="bp-label">外接屏 / 平板屏画面示意</div>'
+              + '<div class="bp-tiles"><div class="bp-tile sel">焦点</div><div class="bp-tile">应用</div><div class="bp-tile">应用</div></div>'
+              + '<div class="bp-badge" id="bp-badge-'+s.key+'" style="opacity:'+(s.op/100)+'">'+ICONS.pointer(46)+'</div>'
+            + '</div>'
+            + '<div class="b-swatches">'
+              + '<div class="swatch"><div id="sw-n-'+s.key+'" style="opacity:'+(s.op/100)+'">'+ICONS.native(36)+'</div><div><div class="st">原生遥控</div><div class="ss">白线遥控器</div></div></div>'
+              + '<div class="swatch"><div id="sw-p-'+s.key+'" style="opacity:'+(s.op/100)+'">'+ICONS.pointer(36)+'</div><div><div class="st">模拟鼠标</div><div class="ss">遥控 + 箭头</div></div></div>'
+            + '</div>'
+            + '<div class="slider-wrap">'
+              + '<div class="slider-top"><b>图标透明度</b><span class="slider-val" id="op-val-'+s.key+'">'+s.op+'%</span></div>'
+              + '<input type="range" id="op-slider-'+s.key+'" min="20" max="100" value="'+s.op+'" style="--pct:'+((s.op-20)/80*100)+'%">'
+              + '<div class="range-scale"><span>20%（较透明）</span><span>100%（完全不透明）</span></div>'
+            + '</div>'
+            + '<div class="b-tip">透明度只影响右上角模式图标，不影响模拟鼠标光标的可见度；图标样式第一版固定。</div>'
+          + '</div>'
+        + '</div>'
+        + '<div class="more-card">'
+          + '<div class="more-top">'
+            + '<div><div class="more-left"><div class="more-title">更多配置</div><span class="tag-later">后续开放</span></div><div class="more-sub">预留高级设置区域；第一版采用固定按键操作，以下功能暂不开放。</div></div>'
+            + '<span class="link-more">第一版固定操作 ›</span>'
+          + '</div>'
+          + '<div class="chips" style="margin-top:12px">'
+            + '<span class="chip-off">'+ICONS.lock+'快捷键自定义</span>'
+            + '<span class="chip-off">'+ICONS.lock+'鼠标灵敏度与滚轮</span>'
+            + '<span class="chip-off">'+ICONS.lock+'应用默认模式管理</span>'
+            + '<span class="chip-off">'+ICONS.lock+'手柄等其他外设</span>'
+            + '<span class="chip-off">'+ICONS.lock+'运行日志与诊断</span>'
+          + '</div>'
+        + '</div>'
+      + '</div></div></div>';
+  }).join('');
+
+  SHOTS.forEach(function(s){
+    const sl = document.getElementById('op-slider-'+s.key);
+    sl.addEventListener('input', function(){
+      const v = Number(sl.value);
+      document.getElementById('op-val-'+s.key).textContent = v+'%';
+      sl.style.setProperty('--pct', ((v-20)/80*100)+'%');
+      document.getElementById('bp-badge-'+s.key).style.opacity = v/100;
+      document.getElementById('sw-n-'+s.key).style.opacity = v/100;
+      document.getElementById('sw-p-'+s.key).style.opacity = v/100;
+    });
+  });
+}
+renderShots();
+
+/* Section 02 interactive demo */
+const demo = { on:true, op:90, target:'tab', mode:'native' };
+function renderDemo(){
+  ['tab','ext'].forEach(function(k){
+    const isTarget = (demo.target === k);
+    const mon = document.getElementById('mon-'+k);
+    const tag = document.getElementById('tag-'+k);
+    const badge = document.getElementById('badge-'+k);
+    const cursor = document.getElementById('cursor-'+k);
+    mon.classList.toggle('target', demo.on && isTarget);
+    tag.style.display = (demo.on && isTarget) ? '' : 'none';
+    if (demo.on && isTarget) {
+      badge.style.display = '';
+      badge.style.opacity = demo.op/100;
+      badge.innerHTML = (demo.mode==='native') ? ICONS.native(52) : ICONS.pointer(52);
+    } else {
+      badge.style.display = 'none';
+    }
+    cursor.style.display = (demo.on && isTarget && demo.mode==='pointer') ? '' : 'none';
+    document.getElementById('focus-'+k).classList.toggle('focused', demo.mode==='native');
+  });
+  document.getElementById('focus-tab').textContent = '当前焦点';
+  document.getElementById('focus-ext').textContent = '焦点';
+  document.getElementById('demo-op-val').textContent = demo.op + '%';
+  const sl = document.getElementById('demo-opacity');
+  sl.style.setProperty('--pct', ((demo.op-20)/80*100)+'%');
+}
+function bindSeg(id, fn){
+  const el = document.getElementById(id);
+  el.querySelectorAll('button').forEach(function(b){
+    b.addEventListener('click', function(){
+      el.querySelectorAll('button').forEach(function(x){x.classList.remove('active');});
+      b.classList.add('active');
+      fn(b.dataset.v);
+      renderDemo();
+    });
+  });
+}
+bindSeg('seg-power', function(v){ demo.on = (v==='on'); });
+bindSeg('seg-target', function(v){ demo.target = v; });
+bindSeg('seg-mode', function(v){ demo.mode = v; });
+document.getElementById('demo-opacity').addEventListener('input', function(e){ demo.op = Number(e.target.value); renderDemo(); });
+renderDemo();
+</script>
+</body>
+</html>

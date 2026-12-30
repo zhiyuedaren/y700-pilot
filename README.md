@@ -51,6 +51,7 @@ Y700（联想 ZUI，平板 + 外接显示器）专用的**纯输入路由与遥�
 
 ## 3. 当前状态
 
+- **UI 设计稿**：`ui/app-design.html`（在线预览：https://4mtkyj3s5fqg5.doubao.link/app/app_17mya2hb81u ，`app_id=app_17mya2hb81u`，更新用 `lark-cli html +publish --file-path ./app-design.html --app-id app_17mya2hb81u`）。第一版范围：大开关、守护存活、角标透明度 +「更多配置」预留区；遥控器按键固定不做自定义界面。
 - **2026-12-30**：仓库初始化完成；用户拍板默认规则与「外设含遥控器与手柄、第一版优先实现并稳定遥控器（手柄后续接入）、全新刷机环境」边界。架构原型浏览页：`ui/architecture.html`（App ↔ 守护协作与路由开/关动作），**尚未编写业务代码**。
 - 架构原型在线浏览页（app_id `app_17my8zcyqe6`）：https://4mtkyj3s5fqg5.doubao.link/app/app_17my8zcyqe6
 - 下一步：用户审阅架构原型确认配合逻辑 → 进入交互与 UI 设计评审 → 编码。
