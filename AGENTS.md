@@ -3,6 +3,21 @@
 > **开工前硬性要求**：第一次进入本仓库，先完整读完本文件与 `docs/architecture-v0.1.md`、`docs/roadmap.md`。
 > 需要参考旧实现时，**只读**查阅兄弟目录 `../y700-desk`（重点读它的 `AGENTS.md` §12/§18/§21 与 `HomeKeyDaemon` / `PointerEngine`）和 `../y700-extend-cast`。禁止把旧项目的桌面替代思路带回来。
 
+## 0. 新窗口从这里开始（2026-12-30 交接状态）
+
+**当前进度**：架构原型 `ui/architecture.html`（外设口径四块精简版）、守护生命周期四铁律、App UI 设计稿 `ui/app-design.html`（§01 横屏 16:10 三态 + §02 竖屏 10:16 三态）均**已经用户评审确认定稿**。仓库当前**尚未编写任何业务 Java 代码**，下一步正式进入编码阶段。
+
+**推荐编码推进顺序（逐阶段编译验证，再真机分步验收）**：
+1. **M1 工程骨架与最小守护（本地可编译先行）**：
+   - 先实现无 Gradle 的 `build.bat`（JDK17 `D:\dev\tools\jdk17` + SDK `D:\dev\tools\android-sdk` build-tools `35.0.0`：javac + aapt2 + d8 + apksigner），产出 `out/y700-pilot.apk`。
+   - `app/AndroidManifest.xml` 只声明普通 `MAIN`/`LAUNCHER` 入口与必要普通权限（**绝不声明 HOME / SECONDARY_HOME**），自绘启动图标（蓝底小遥控+箭头，Path/矢量生成）。
+   - 写守护核心 `PilotDaemon`（主入口带 `main` 打进同一 `classes.dex`）+ 拉起/停止封装（复刻 `HomeKeyMonitor` 的 `su 0 -c` + `setsid nohup app_process` 模式）+ 配置文件/状态文件读写（`config.properties`、`modes/<pkg>`、`daemon_status.properties`，全部 tmp+rename 原子写）+ 内部 keymap（物理键 → 逻辑动作）。
+   - 落地 §5 固定按键动作：长按 `≡`（约 520ms）切 `targetDisplayId`（无外屏或拔掉回落 0）；方向/OK/返回/`MENU` 定向注入目标屏；房子短按回目标屏主页（真机验证注入路径）；**房子长按 = §5.1 全屏↔非全屏切换（先聚焦目标 App，非全屏注 `Win+↑`、已全屏注 `Win+↓`，桌面/SystemUI 忽略）**；语音键本地消费留空；音量/电源全局透传。长按 `‹`（约 0.6s）切模式接口在 M1 预留动作桩，M2 接鼠标。
+2. **M2 模拟鼠标与右上角角标**：精简迁移旧 `PointerEngine`（保留 `SOURCE_TOUCHSCREEN` 短点点击、拖动锁、滚动锁、`TRUSTED_OVERLAY` 光标、auto TV 判定）与 `SurfaceControl` 双图标角标（白线遥控 / 遥控+箭头组合图标，`setAlpha` 调透明度），完整带 SF `linkToDeath` 隔离、8s 熔断、惰性事务。长按 `‹` 切换并写 `modes/<pkg>` 记忆。
+3. **M3 第一版极简 App UI（严格按 `ui/app-design.html` 视觉实现）**：建议延续白蓝自绘 View 风格（主色 `#2B6BFF`，白/浅蓝卡片，圆角），实现大开关卡、守护状态卡（存活/目标屏/模式三指标 + `重启守护`/`重新拉起`）、角标卡（两图标 Path 预览 + 透明度滑杆，默认 90%，范围 20%～100%）、底部虚线「更多配置（后续开放）」预留卡，以及顶部 `Root` 和「外屏已连接」只读胶囊。横竖屏两套排布按宽高比或屏幕方向切换，支持触屏与 D-pad 蓝框焦点。严格执行第 5 节生命周期四铁律。
+
+**真机联调前的环境确认（重要）**：平板是新刷系统，无线调试配对/IP、USB 连接与 KernelSU 授权状态都可能与旧记录不同（`192.168.124.9:5555` 仅为历史值）。**本地写代码和 `build.bat` 编译不依赖真机，可先推进；首次向平板安装/部署前，必须先向用户确认当前 adb 连接方式、设备序列号，以及遥控器是否已配对连接**，一次给 1～3 小步操作并等用户反馈，禁止反复 `adb connect` 死等。首次 KernelSU 给 `com.y700.pilot` 授权 Root 后需提醒用户彻底关掉 App 重开一次使 `su` 可见。
+
 ## 1. 不可动摇的产品红线（与旧仓库规则相反的地方尤其注意）
 
 1. **ZUI 桌面与投屏神圣不可侵犯**：
