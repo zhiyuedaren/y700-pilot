@@ -241,8 +241,11 @@
   .feat-title{font-size:18px;font-weight:800;display:flex;align-items:center;gap:9px}
   .feat-tag{font-size:12px;font-weight:700;color:#64748B;background:#EEF2F8;border-radius:999px;padding:3px 10px;white-space:nowrap}
   .feat-desc{font-size:13.5px;color:var(--sub);line-height:1.6}
+  .feat-badges{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
   .st-badge.bypass-on{background:#EAF2FF;color:#1A47B8}
   .st-badge.bypass-off{background:#F1F5F9;color:#64748B}
+  .st-badge.charge-on{background:#ECFDF9;color:#0D9488}
+  .st-badge.charge-off{background:#F1F5F9;color:#64748B}
   .btn-hang{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:linear-gradient(135deg,#2B6BFF,#4E86FF);color:#fff;border:none;border-radius:14px;padding:12px 22px;font-weight:800;font-size:14.5px;cursor:pointer;white-space:nowrap;box-shadow:0 6px 16px rgba(43,107,255,.24);flex-shrink:0}
   .btn-hang:disabled{background:#E2E8F0;color:#94A3B8;box-shadow:none;cursor:not-allowed}
   .hang-foot{margin-top:auto;padding-top:14px;display:flex;align-items:center;justify-content:space-between;gap:14px}
@@ -299,13 +302,13 @@
   <header class="hero">
     <div class="tag">y700-pilot · App UI 设计稿 v0.2（评审稿）</div>
     <h1>App 极简单页：跨屏路由 + 息屏挂机触发 + 旁路充电（横屏 + 竖屏双布局）</h1>
-    <p>大开关控制路由与守护进程、实时显示守护存活状态、调整右上角模式图标透明度；新增联想系统「息屏挂机」触发按钮与「旁路充电」开关（实时反显旁路状态与当前耗电功率）。其余入口收进预留区，固定按键操作不提供自定义界面。</p>
+    <p>大开关控制路由与守护进程、实时显示守护存活状态、调整右上角模式图标透明度；新增联想系统「息屏挂机」触发按钮与「旁路充电」开关（实时反显旁路状态、充电状态与当前耗电功率）。其余入口收进预留区，固定按键操作不提供自定义界面。</p>
     <div class="pts">
       <span class="pt">跨屏路由大开关</span>
       <span class="pt">守护存活状态显示</span>
       <span class="pt">角标透明度调节</span>
       <span class="pt">息屏挂机触发（只触发）</span>
-      <span class="pt">旁路充电开关 + 功率反显</span>
+      <span class="pt">旁路充电开关 + 旁路/充电/功率反显</span>
       <span class="pt">更多配置预留（后续开放）</span>
       <span class="pt">第一版固定按键操作</span>
     </div>
@@ -314,7 +317,7 @@
   <!-- 01 三种状态 -->
   <section>
     <div class="sec-head"><span class="sec-num">01</span><h2>主界面高保真稿（横屏平板 16:10，三种状态）</h2></div>
-    <p class="sec-desc">单页无底部 Tab，一屏看完全部功能。三张主卡片与透明度滑杆可直接拖动体验；下方新增「息屏挂机」触发按钮（只触发、不反显挂机状态）与「旁路充电」开关（反显旁路与否和当前耗电功率 W）。竖屏或窗口变窄时布局自动收为单列。右上角「外屏已连接 / 未接外屏」为只读硬件状态显示（普通权限读 DisplayManager 非内置屏并监听插拔回调，不改任何投屏设置，与总开关无关）。</p>
+    <p class="sec-desc">单页无底部 Tab，一屏看完全部功能。三张主卡片与透明度滑杆可直接拖动体验；下方新增「息屏挂机」触发按钮（只触发、不反显挂机状态）与「旁路充电」开关（反显旁路与否、当前是否充电和当前耗电功率 W）。竖屏或窗口变窄时布局自动收为单列。右上角「外屏已连接 / 未接外屏」为只读硬件状态显示（普通权限读 DisplayManager 非内置屏并监听插拔回调，不改任何投屏设置，与总开关无关）。</p>
     <div id="static-shots"></div>
   </section>
 
@@ -417,7 +420,7 @@
       <div class="q-card"><h4>3. 异常态引导（状态三）</h4><p>守护拉起失败时大开关仍为 ON（代表意图为开），守护卡给出琥珀色告警和「重新拉起」按钮；若是 KernelSU 未授权，提示去授权并提供「重新检测」。</p></div>
       <div class="q-card"><h4>4. 预留区的呈现方式</h4><p>目前用灰锁 chips 把后续要开放的功能列出来（快捷键自定义、鼠标灵敏度、应用默认模式管理、手柄外设、日志诊断）。也可改成一条极简折叠行，减少视觉存在感。</p></div>
       <div class="q-card"><h4>5. 息屏挂机触发按钮</h4><p>只做一次性触发：调用联想系统息屏挂机（内屏面板熄灭，系统与外接屏继续运行），不做开关反显与状态展示；与跨屏路由总开关相互独立，Root 未授权时置灰。按钮文案暂定「触发息屏挂机」。</p></div>
-      <div class="q-card"><h4>6. 旁路充电与功率反显</h4><p>开关按系统实时返回反显旁路开启/未开启（以 dumpsys zuibattery 为准）；并显示当前耗电功率：插电时取适配器输入功率（旁路直供时高亮），未插电时取电池放电功率。未接电源也允许打开开关，接通后生效。</p></div>
+      <div class="q-card"><h4>6. 旁路充电与功率反显</h4><p>同时反显「旁路已开启/未开启」与「充电中/未充电」两个状态（旁路与充电状态以系统实时返回为准），并显示当前耗电功率：插电时取适配器输入功率（旁路直供时高亮），未插电时取电池放电功率。未接电源也允许打开开关，接通后生效。</p></div>
     </div>
   </section>
 
@@ -446,7 +449,7 @@ const SHOTS = [
     badge:['ok','● 守护存活'], m1:'运行中', m1sub:'PID 12834', m1cls:'blue', m2:'平板屏', m2sub:'内置', m3:'原生遥控', m3sub:'自动',
     note:'总开关保持开启期间，退出或划掉本 App，守护仍持续运行。', actionText:'重启守护', actionDis:false,
     alert:'', op:90, extOn:true,
-    bypassOn:true, power:'12.6', powerSub:'适配器输入<br><b>旁路直供主板</b>'
+    bypassOn:true, charging:false, power:'12.6', powerSub:'适配器输入<br><b>旁路直供主板</b>'
   },
   {
     key:'s2', badgeCls:'dot s', headTitle:'状态二 · 总开关关闭，守护已停止',
@@ -456,7 +459,7 @@ const SHOTS = [
     badge:['off','● 未运行'], m1:'已退出', m1sub:'', m1cls:'muted', m2:'—', m2sub:'', m2cls:'muted', m3:'—', m3sub:'', m3cls:'muted',
     note:'守护进程退出后无后台守护与角标占用；拨回总开关即可重新拉起。', actionText:'重启守护', actionDis:true,
     alert:'', op:90,
-    bypassOn:false, power:'7.8', powerSub:'电池放电<br>未接电源'
+    bypassOn:false, charging:false, power:'7.8', powerSub:'电池放电<br>未接电源'
   },
   {
     key:'s3', badgeCls:'dot a', headTitle:'状态三 · 总开关开启，但守护拉起异常',
@@ -467,7 +470,7 @@ const SHOTS = [
     note:'获取 Root 权限后点击下方按钮即可重新拉起，无需重装应用。', actionText:'重新拉起', actionDis:false,
     alert:'<div class="alert-line"><span>原因：未检测到 Root 权限（或 KernelSU 未授权给 Pilot）。请在 KernelSU 中授予超级用户权限后，彻底关闭并重开本应用。</span></div>',
     op:90, extOn:true,
-    bypassOn:false, power:'11.3', powerSub:'适配器输入<br>充电中'
+    bypassOn:false, charging:true, power:'11.3', powerSub:'适配器输入<br>充电中'
   }
 ];
 
@@ -532,7 +535,10 @@ function renderShots(){
           + '</div>'
           + '<div class="feat-card">'
             + '<div class="feat-head"><div class="feat-title">旁路充电 <span class="feat-tag">联想自带</span></div>'
-              + '<span class="st-badge '+(s.bypassOn?'bypass-on':'bypass-off')+'">'+(s.bypassOn?'● 旁路已开启':'○ 旁路未开启')+'</span></div>'
+              + '<div class="feat-badges">'
+                + '<span class="st-badge '+(s.bypassOn?'bypass-on':'bypass-off')+'">'+(s.bypassOn?'● 旁路已开启':'○ 旁路未开启')+'</span>'
+                + '<span class="st-badge '+(s.charging?'charge-on':'charge-off')+'">'+(s.charging?'● 充电中':'○ 未充电')+'</span>'
+              + '</div></div>'
             + '<div class="bypass-row">'
               + '<div class="feat-desc">开启后充电器绕过电池直接为主板供电，减少电池充电发热；开关与状态按系统实时返回反显。</div>'
               + '<button class="mid-switch '+(s.bypassOn?'on':'off')+(s.rootOk?'':' disabled')+'" aria-label="旁路充电开关"><span class="knob"></span></button>'
@@ -630,7 +636,10 @@ function renderPortraitShots(){
         + '</div>'
         + '<div class="p-card">'
           + '<div class="p-feat-head"><div class="p-feat-title">旁路充电 <span class="feat-tag">联想自带</span></div>'
-            + '<span class="st-badge '+(s.bypassOn?'bypass-on':'bypass-off')+'">'+(s.bypassOn?'● 旁路已开启':'○ 旁路未开启')+'</span></div>'
+            + '<div class="feat-badges">'
+              + '<span class="st-badge '+(s.bypassOn?'bypass-on':'bypass-off')+'">'+(s.bypassOn?'● 旁路已开启':'○ 旁路未开启')+'</span>'
+              + '<span class="st-badge '+(s.charging?'charge-on':'charge-off')+'">'+(s.charging?'● 充电中':'○ 未充电')+'</span>'
+            + '</div></div>'
           + '<div class="p-bypass-row">'
             + '<div class="p-feat-desc">开启后充电器绕过电池直接为主板供电，减少电池充电发热；开关与状态按系统实时返回反显。</div>'
             + '<button class="mid-switch p-mid-switch '+(s.bypassOn?'on':'off')+(s.rootOk?'':' disabled')+'" aria-label="旁路充电开关"><span class="knob"></span></button>'
@@ -661,7 +670,7 @@ function renderPortraitShots(){
       + '<ul>'
         + '<li><b>状态与数据完全共用</b>：大开关、Root 状态、外屏插拔胶囊、守护心跳指标、透明度滑杆、息屏挂机触发按钮、旁路充电开关（含旁路状态与当前耗电功率）与「更多配置」预留区一项不少，只是纵向单列。</li>'
         + '<li><b>焦点导航（D-pad）</b>：在 Pilot 设置页时自动走原生遥控模式。上下方向键按「大开关 → 重启/重新拉起 → 透明度滑杆 → 息屏挂机触发 → 旁路充电开关 → 更多配置」移动蓝色焦点框，OK 切换开关或点按按钮，滑杆获焦时左右方向键步进调透明度。</li>'
-        + '<li><b>新增电源与挂机</b>：息屏挂机为一次性触发按钮，只触发联想系统息屏挂机，不做开关反显；旁路充电开关按系统实时返回反显开启/未开启，并同步显示当前耗电功率（W，插电为适配器输入、未插电为电池放电）。</li>'
+        + '<li><b>新增电源与挂机</b>：息屏挂机为一次性触发按钮，只触发联想系统息屏挂机，不做开关反显；旁路充电开关按系统实时返回反显「旁路已开启/未开启」与「充电中/未充电」两个状态，并同步显示当前耗电功率（W，插电为适配器输入、未插电为电池放电）。</li>'
         + '<li><b>触控兼容</b>：平板竖握时也可直接手指点按大开关、拖动滑杆；最小触控热区不小于 48dp。</li>'
         + '<li><b>旋转与窗口变化</b>：横竖屏旋转时布局实时切换（横屏两栏 ↔ 竖屏单列），配置不丢、不重启守护。若系统字体调得很大导致超高，根布局用可纵向滚动容器兜底。</li>'
         + '<li><b>快捷键固定</b>：竖屏下同样没有快捷键自定义入口，所有固定按键行为与第 04 节表格一致。</li>'
