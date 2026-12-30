@@ -1,0 +1,23 @@
+# Build outputs
+out/
+build/
+*.apk
+*.dex
+*.class
+*.jar
+!app/libs/*.jar
+
+# Local scratch & push scripts (never commit device temp scripts or logs)
+tmp/
+*.log
+local.properties
+
+# IDE / OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# UI render temp artifacts (keep final ui/*.html and reviewed ui/*.png tracked)
+ui/.render-tmp/

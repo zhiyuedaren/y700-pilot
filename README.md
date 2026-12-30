@@ -1,0 +1,71 @@
+# y700-pilot · 双屏遥控领航
+
+Y700（联想 ZUI，平板 + 外接显示器）专用的**纯输入路由与遥控增强**项目。
+
+> **一句话定位：ZUI 管显示和桌面，Pilot 只管遥控器。**
+
+## 1. 为什么做这个项目
+
+前两个项目 `y700-extend-cast` 与 `y700-desk` 尝试替代 ZUI 桌面（`HOME` / `SECONDARY_HOME`）、接管或干预 HDMI 输出与投屏模式后，反复撞上联想 ZUI 在投屏/桌面/窗口管理层深度定制带来的系统性问题：
+
+- 投屏稳定性、切模式 Watchdog、SurfaceFlinger / 高通 HWC 崩溃；
+- 内外屏闪屏、ZUI 白条 `Taskbar_dp`、freeform 52px 标题栏、手势 Quickstep 失效；
+- 跨屏任务错位、窗口层级与焦点互相干扰。
+
+这些问题根子在 ZUI 闭源系统链路，投入大量尝试后无法根治。与此同时，**基于实体遥控器的输入拦截、跨屏定向路由与模拟鼠标却非常成功**。
+
+因此 `y700-pilot` 重新划定边界：
+
+- **不取代** ZUI 桌面（不声明 `HOME` / `SECONDARY_HOME`）；
+- **不拦截、不接管** HDMI / 投屏输出，不改 `pc_mode` / 镜像扩展键值，不做 VD 二次投送；
+- **不抓帧回显**，不做小窗监视、任务栏、跨屏窗口管理；
+- **只做遥控器控制**：守护独占遥控器输入节点，把按键/模拟鼠标准确路由到目标屏；App 只负责统一配置。
+
+## 2. 架构概览（App + 单 root 守护 两步走）
+
+```text
+┌──────────────────────────────────────────┐
+│  Pilot App (com.y700.pilot)              │
+│  普通 LAUNCHER 应用，不是 HOME            │
+│  - 遥控器路由总开关                        │
+│  - 目标屏策略（手动锁定 / 触屏跟随）        │
+│  - 原生 / 模拟鼠标默认规则、App 单独记忆    │
+│  - 快捷键映射、角标样式/透明度/大小         │
+│  - 拉起/停止 root 守护、查看运行状态与日志   │
+└───────────────┬──────────────────────────┘
+                │ ① root 拉起/停止守护（setsid app_process）
+                │ ② 原子写配置文件（App 写 / 守护只读）
+                ▼
+┌──────────────────────────────────────────┐
+│  PilotDaemon（root app_process 常驻）     │
+│  - EVIOCGRAB 独占小米遥控器 evdev 节点     │
+│  - 目标屏管理：长按 ≡ 切换主屏 / 外屏       │
+│  - 原生透传：定向 setDisplayId 注入按键     │
+│  - 模拟鼠标：PointerEngine + 自绘光标      │
+│  - 右上角双形态角标：原生遥控 / 模拟鼠标     │
+│  - SurfaceControl 图层：SF linkToDeath 隔离│
+└───────────────┬──────────────────────────┘
+                ▼
+       ZUI 原生平板桌面 + ZUI 原生外屏桌面 / 第三方 App
+```
+
+## 3. 当前状态
+
+- **2026-12-30**：仓库初始化完成，**仅架构与纪律文档，尚未编写业务代码**。
+- 下一步：与用户确认总体思路与交互默认值 → 真机恢复/确认原生 ZUI 基线 → UI 与交互设计评审 → 编码。
+
+## 4. 文档导航
+
+- [`AGENTS.md`](AGENTS.md)：后续所有开发/Agent 必须遵守的硬约束、工具链、已验证输入机制与红线。
+- [`docs/architecture-v0.1.md`](docs/architecture-v0.1.md)：详细架构、目标屏模型、按键映射、配置协议、守护生命周期。
+- [`docs/upstream-assets.md`](docs/upstream-assets.md)：从 `y700-desk` / `y700-extend-cast` 复用哪些类与结论、删掉哪些耦合。
+- [`docs/roadmap.md`](docs/roadmap.md)：分阶段推进计划与每阶段验收标准。
+
+## 5. 代码与仓库约定
+
+- 包名：`com.y700.pilot`
+- 本地仓库：`D:\WORK\Y700\module\y700-pilot`
+- 远端仓库：`git@github.com:zhiyuedaren/y700-pilot.git`（HTTPS：`https://github.com/zhiyuedaren/y700-pilot`）
+- 姊妹仓库（**只读参考，不再修改、不再装机运行**）：
+  - `D:\WORK\Y700\module\y700-desk`
+  - `D:\WORK\Y700\module\y700-extend-cast`
