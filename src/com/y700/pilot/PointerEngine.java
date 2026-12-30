@@ -35,7 +35,7 @@ import java.util.concurrent.TimeUnit;
  * 源自 y700-desk PointerEngine.java 精简迁移：
  *  - 去除自家桌面/监视/广播/ModeController 耦合；
  *  - 模式记忆改为 files/modes/<包名>（pointer / native 单文件原子写），文件不存在=跟随默认策略；
- *  - 保留：方向点按步进 + 220ms/55ms 加速 + 16ms 插值、滚轮与惯性、横滑独立触点、拖动锁（OK 长按 0.45s）、
+ *  - 保留：方向点按精确小步进 + 按住 240ms 后 60fps 连续加速 + 时间常数插值、滚轮与惯性、横滑独立触点、拖动锁（OK 长按 0.45s）、
  *          SOURCE_TOUCHSCREEN 55ms 短点点击 + 涟漪、三色光标几何绘制、5s 空闲隐藏、TRUSTED_OVERLAY、
  *          resetTransient 安全补 UP、SF 隔离/8s 熔断/惰性事务。
  *
@@ -55,6 +55,13 @@ final class PointerEngine implements KeyRouter.PointerBridge, LayerGuard.Owner {
     private static final float SCROLL_COAST = 0.88f;
     private static final float SCROLL_MIN = 0.004f;
     private static final float POINTER_FOLLOW = 0.48f;
+    // 方向键鼠标移动：点按小步进便于精细定位；长按延时后按 60fps 连续加速（按屏幕宽度自适应）
+    private static final long DIR_HOLD_DELAY_MS = 240L;
+    private static final float DIR_TAP_STEP_MIN = 9f;
+    private static final float DIR_TAP_STEP_MAX = 16f;
+    private static final float DIR_HOLD_START_RATIO = 0.072f;
+    private static final float DIR_HOLD_MAX_RATIO = 0.58f;
+    private static final float DIR_HOLD_RAMP_SEC = 0.9f;
     // 横向合成触摸滑动参数
     private static final float HZ_START_SPEED = 650f;
     private static final float HZ_ACC = 2800f;
@@ -179,10 +186,9 @@ final class PointerEngine implements KeyRouter.PointerBridge, LayerGuard.Owner {
     private boolean posInitialized = false;
     private final Map<Integer, float[]> lastPosByDisp = new HashMap<>();
 
-    // 方向键按住步进
+    // 方向键按住连续移动
     private boolean dU, dD, dL, dR;
-    private int holdRepeat = 0;
-    private long dirPressStartMs = 0L, lastHoldStepMs = 0L;
+    private long dirPressStartMs = 0L, lastHoldFrameMs = 0L, lastFrameTickMs = 0L;
 
     // OK 状态
     private boolean okPressed, okLongFired;
@@ -238,7 +244,7 @@ final class PointerEngine implements KeyRouter.PointerBridge, LayerGuard.Owner {
         bg.start();
 
         // 统一 16ms 物理/光标动画循环（仅在鼠标相关活动时执行绘制与位置事务）
-        ptr.scheduleWithFixedDelay(() -> {
+        ptr.scheduleAtFixedRate(() -> {
             try {
                 frameTick();
             } catch (Throwable t) {
@@ -520,24 +526,39 @@ final class PointerEngine implements KeyRouter.PointerBridge, LayerGuard.Owner {
                 else if (value == 0) releaseHzScroll(key);
             }
         } else if (value == 1) {
-            stepMoveOnce(1.0f);
-            dirPressStartMs = SystemClock.uptimeMillis();
-            lastHoldStepMs = dirPressStartMs;
-            holdRepeat = 0;
+            long now = SystemClock.uptimeMillis();
+            // 单击立即走小步进（精细定位）；按住继续移动由 frameTick 60fps 连续积分推进
+            moveTargetInDir(tapStepPx());
+            dirPressStartMs = now;
+            lastHoldFrameMs = 0L;
+        } else if (value == 0 && !(dU || dD || dL || dR)) {
+            dirPressStartMs = 0L;
+            lastHoldFrameMs = 0L;
         }
         noteRemoteActivity();
     }
 
-    private void stepMoveOnce(float factor) {
+    private float currentSpeedScale() {
         PilotConfig c = PilotDaemon.getConfig();
-        float speed = c != null ? c.pointerSpeedScale : 1.0f;
-        float step = Math.max(24f, W / 72f) * speed;
+        float s = c != null ? c.pointerSpeedScale : 1.0f;
+        if (!(s > 0f)) return 1.0f;
+        return clamp(s, 0.5f, 2.0f);
+    }
+
+    private float tapStepPx() {
+        // 旧版约 W/72（2560 屏 ≈36px）偏大；改为约 W/220（2560 ≈11.6px、3040 ≈13.8px）
+        float base = clamp(W / 220f, DIR_TAP_STEP_MIN, DIR_TAP_STEP_MAX);
+        return base * currentSpeedScale();
+    }
+
+    private void moveTargetInDir(float distPx) {
+        if (!(distPx > 0f)) return;
         float vx = (dR ? 1f : 0f) - (dL ? 1f : 0f);
         float vy = (dD ? 1f : 0f) - (dU ? 1f : 0f);
-        if (vx != 0f && vy != 0f) { vx *= 0.7071f; vy *= 0.7071f; }
         if (vx == 0f && vy == 0f) return;
-        targetX = clamp(targetX + vx * step * factor, 6f, W - 6f);
-        targetY = clamp(targetY + vy * step * factor, 6f, H - 6f);
+        if (vx != 0f && vy != 0f) { vx *= 0.70710678f; vy *= 0.70710678f; }
+        targetX = clamp(targetX + vx * distPx, 6f, W - 6f);
+        targetY = clamp(targetY + vy * distPx, 6f, H - 6f);
         lastActivityMs = SystemClock.uptimeMillis();
     }
 
@@ -669,13 +690,16 @@ final class PointerEngine implements KeyRouter.PointerBridge, LayerGuard.Owner {
     private void exitScroll(String why) {
         abortHz();
         scrollHeld = false; scrollDirKey = -1; scrollVel = 0f;
+        dirPressStartMs = 0L; lastHoldFrameMs = 0L;
         sub = SUB_NORMAL;
         noteRemoteActivity();
         PilotDaemon.log("ptr exit scroll lock why=" + why);
     }
 
     private void resetTransient(String why, boolean releaseTouch) {
-        dU = dD = dL = dR = false; holdRepeat = 0;
+        dU = dD = dL = dR = false;
+        dirPressStartMs = 0L;
+        lastHoldFrameMs = 0L;
         okPressed = false; okLongFired = false;
         if (okFuture != null) { okFuture.cancel(false); okFuture = null; }
         abortHz();
@@ -704,6 +728,9 @@ final class PointerEngine implements KeyRouter.PointerBridge, LayerGuard.Owner {
 
     private void frameTick() {
         long now = SystemClock.uptimeMillis();
+        float frameDtMs = lastFrameTickMs > 0L
+                ? clamp((float) (now - lastFrameTickMs), 4f, 40f) : 16f;
+        lastFrameTickMs = now;
         int disp = PilotDaemon.resolveTargetDisplayId();
         int[] wh = screenSize(disp);
         W = wh[0]; H = wh[1];
@@ -733,19 +760,30 @@ final class PointerEngine implements KeyRouter.PointerBridge, LayerGuard.Owner {
 
         boolean dirMoving = (dU || dD || dL || dR) && sub != SUB_SCROLL;
         if (dirMoving && modeHere) {
-            if (dirPressStartMs > 0L && now - dirPressStartMs >= 220L && now - lastHoldStepMs >= 55L) {
-                float factor = 1f + Math.min(holdRepeat, 10) * 0.15f;
-                stepMoveOnce(factor);
-                lastHoldStepMs = now;
-                holdRepeat++;
+            if (dirPressStartMs > 0L && now - dirPressStartMs >= DIR_HOLD_DELAY_MS) {
+                float speedScale = currentSpeedScale();
+                float startSpeed = Math.max(120f, W * DIR_HOLD_START_RATIO) * speedScale;
+                float maxSpeed = Math.max(800f, W * DIR_HOLD_MAX_RATIO) * speedScale;
+                if (maxSpeed < startSpeed) maxSpeed = startSpeed;
+                float heldMs = (float) (now - dirPressStartMs - DIR_HOLD_DELAY_MS);
+                float speed = Math.min(maxSpeed,
+                        startSpeed + (maxSpeed - startSpeed) * (heldMs / (DIR_HOLD_RAMP_SEC * 1000f)));
+                long dtMs = lastHoldFrameMs > 0L
+                        ? Math.max(8L, Math.min(40L, now - lastHoldFrameMs)) : 16L;
+                moveTargetInDir(speed * dtMs / 1000f);
+                lastHoldFrameMs = now;
+            } else {
+                lastHoldFrameMs = 0L;
             }
         } else if (!dirMoving) {
-            holdRepeat = 0; dirPressStartMs = 0L;
+            dirPressStartMs = 0L;
+            lastHoldFrameMs = 0L;
         }
 
         float dx = targetX - x, dy = targetY - y;
         if (Math.abs(dx) >= 0.45f || Math.abs(dy) >= 0.45f) {
-            x += dx * POINTER_FOLLOW; y += dy * POINTER_FOLLOW;
+            float follow = 1f - (float) Math.pow(1f - POINTER_FOLLOW, frameDtMs / 16f);
+            x += dx * follow; y += dy * follow;
             lastActivityMs = now;
             if (modeHere) {
                 if (dragging) injectTouch(touchDisp >= 0 ? touchDisp : disp, MotionEvent.ACTION_MOVE, dragDownTime, now, x, y, 1);
