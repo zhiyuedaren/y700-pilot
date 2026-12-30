@@ -74,11 +74,13 @@ public class PilotDaemon {
     private static boolean grabAbortedByStop = false;
 
     private static final Map<Integer, String> topPkgs = new ConcurrentHashMap<>();
-    private static volatile boolean remoteActive = false; // M2 光标/角标“遥控活跃”状态
+    static volatile boolean remoteActive = false; // 遥控活跃（任一遥控键按下；触屏后置 false 隐藏光标）
 
     private static ScheduledExecutorService scheduler;
     private static ScheduledExecutorService actionExecutor;
     private static KeyRouter router;
+    private static PointerEngine pointer;
+    private static OverlayController overlay;
 
     // Android 隐藏 API 反射句柄
     private static Context sysCtx;
@@ -132,7 +134,13 @@ public class PilotDaemon {
             return t;
         });
 
+        pointer = PointerEngine.get();
+        overlay = new OverlayController();
+        overlay.start();
+        LayerGuard.addOwner(pointer);
+
         router = new KeyRouter(KeyMap.defaults(), new DaemonHost());
+        router.setPointerBridge(pointer);
 
         System.out.println("PilotDaemon started pid=" + android.os.Process.myPid() + " stamp=" + stamp + " config=" + configSummary());
 
@@ -265,12 +273,57 @@ public class PilotDaemon {
             String name = f.getName();
             if (!name.startsWith("event")) continue;
             String label = readNodeLabel(name);
-            if (!isRemoteDevice(label)) continue;
+            boolean remote = isRemoteDevice(label);
+            boolean touch = isTouchDevice(label);
+            if (!remote && !touch) continue;
             final String path = f.getAbsolutePath();
             if (!activeNodes.add(path)) continue;
-            Thread t = new Thread(() -> monitorRemoteNode(path, label), "pilot-node-" + name);
-            t.setDaemon(true);
-            t.start();
+            if (remote) {
+                Thread t = new Thread(() -> monitorRemoteNode(path, label), "pilot-node-" + name);
+                t.setDaemon(true);
+                t.start();
+            } else {
+                Thread t = new Thread(() -> monitorTouchNode(path, label), "pilot-touch-" + name);
+                t.setDaemon(true);
+                t.start();
+            }
+        }
+    }
+
+    private static boolean isTouchDevice(String label) {
+        if (label == null) return false;
+        String l = label.toLowerCase(Locale.ROOT);
+        return l.contains("touchscreen") || label.contains("触摸屏");
+    }
+
+    /** 只读旁路监听触摸屏 BTN_TOUCH：手指触屏立即隐藏自绘光标并释放鼠标遗留触点（绝不 grab）。 */
+    private static void monitorTouchNode(String path, String label) {
+        FileDescriptor fd = null;
+        try {
+            fd = Os.open(path, OsConstants.O_RDONLY, 0);
+            PilotDaemon.log("touch node attached readonly " + path + " label=" + label);
+            byte[] b = new byte[24];
+            while (running) {
+                int off = 0;
+                while (off < 24) {
+                    int n = Os.read(fd, b, off, 24 - off);
+                    if (n < 0) throw new IOException("eof");
+                    off += n;
+                }
+                int type = (b[16] & 0xFF) | ((b[17] & 0xFF) << 8);
+                int code = (b[18] & 0xFF) | ((b[19] & 0xFF) << 8);
+                int value = (b[20] & 0xFF) | ((b[21] & 0xFF) << 8)
+                        | ((b[22] & 0xFF) << 16) | (b[23] << 24);
+                if (type == EV_KEY && code == 330 /* BTN_TOUCH */ && value == 1) {
+                    remoteActive = false;
+                    if (pointer != null) pointer.onPhysicalTouchExternal();
+                }
+            }
+        } catch (Throwable t) {
+            if (running) log("touch node detached " + path + " err=" + t);
+        } finally {
+            if (fd != null) try { Os.close(fd); } catch (Throwable ignored) { }
+            activeNodes.remove(path);
         }
     }
 
@@ -454,7 +507,7 @@ public class PilotDaemon {
         return false;
     }
 
-    private static int getLayerStack(int displayId) {
+    static int getLayerStack(int displayId) {
         try {
             Object info = getDisplayInfoMethod.invoke(dgmInstance, displayId);
             Field f = info.getClass().getField("layerStack");
@@ -464,7 +517,7 @@ public class PilotDaemon {
         }
     }
 
-    private static int getLogicalWidth(int displayId) {
+    static int getLogicalWidth(int displayId) {
         try {
             Object info = getDisplayInfoMethod.invoke(dgmInstance, displayId);
             Field f = info.getClass().getField("logicalWidth");
@@ -865,7 +918,7 @@ public class PilotDaemon {
                 st.targetDisplayId = resolveTargetDisplayId();
                 String pkg = topPkgs.get(st.targetDisplayId);
                 st.targetPkg = pkg == null ? "" : pkg;
-                st.pointerMode = "native";
+                st.pointerMode = pointer != null ? pointer.currentModeForStatus(st.targetDisplayId) : "native";
                 st.lastError = lastError;
                 st.extDisplayId = extDisplayId;
                 st.write();
@@ -899,6 +952,8 @@ public class PilotDaemon {
     private static void cleanupOnExit() {
         if (!cleanupDone.compareAndSet(false, true)) return;
         try { if (router != null) router.shutdown(); } catch (Throwable ignored) { }
+        try { if (pointer != null) pointer.shutdown(); } catch (Throwable ignored) { }
+        try { if (overlay != null) overlay.shutdown(); } catch (Throwable ignored) { }
         try { if (scheduler != null) scheduler.shutdownNow(); } catch (Throwable ignored) { }
         try { if (actionExecutor != null) actionExecutor.shutdownNow(); } catch (Throwable ignored) { }
         // 关闭所有被 grab 的 fd：内核立即释放独占，遥控器恢复原生通路
@@ -908,8 +963,26 @@ public class PilotDaemon {
         grabFds.clear();
     }
 
-    /** M2 接入鼠标引擎后在此安全复位触点/子态。 */
+    /** 安全复位鼠标子态（释放遗留触点、退出滚动/拖动锁）。 */
     static void resetPointerTransient(String why) {
+        if (pointer != null) pointer.resetTransientExternal(why);
+    }
+
+    static PilotConfig getConfig() {
+        return config;
+    }
+
+    static String getForegroundPkg(int displayId) {
+        return displayId >= 0 ? topPkgs.get(displayId) : null;
+    }
+
+    static void refreshForegroundNow() {
+        try { pollForegroundNow(); } catch (Throwable ignored) { }
+    }
+
+    static boolean isPointerModeOnDisplay(int displayId) {
+        PointerEngine p = pointer;
+        return p != null && p.isPointerModeOnDisp(displayId);
     }
 
     static void sleepQuiet(long ms) {
@@ -934,7 +1007,8 @@ public class PilotDaemon {
 
         @Override public void onTogglePointer() {
             if ("NONE".equals(config.backLongAction)) return;
-            log("long-press back TOGGLE_POINTER stub (M2 pointer engine)");
+            if (pointer != null) pointer.togglePointerMode();
+            else log("long-press back TOGGLE_POINTER ignored (pointer engine not ready)");
         }
 
         @Override public void onHomeShort() {
