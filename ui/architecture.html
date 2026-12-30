@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>y700-pilot 架构原型 v0.3 — 精简版</title>
+<title>y700-pilot 外设控制架构原型</title>
 <style>
   :root{
     --blue:#2B6BFF; --blue-soft:#EEF4FF; --blue-mid:#C9DAFF; --blue-deep:#1A47B8;
@@ -141,29 +141,32 @@
 <div class="wrap">
 
   <header class="hero">
-    <div class="tag">y700-pilot · 架构原型 v0.3（精简版）</div>
+    <div class="tag">y700-pilot · 外设控制架构原型</div>
     <h1>App 管配置，守护管执行</h1>
-    <p>ZUI 的桌面、投屏和画面链路完全原生不动。Pilot 只负责一件事：把遥控器操作按你的配置送到想控制的那块屏幕。</p>
+    <p>ZUI 的桌面、投屏和画面链路完全保持原生。Pilot 只负责一件事：把外设输入按配置分发到目标屏幕。</p>
     <div class="points">
       <span class="pt">App 是普通应用，不是桌面</span>
       <span class="pt">不碰投屏与 HDMI</span>
-      <span class="pt">仅做遥控器，不考虑手柄</span>
+      <span class="pt">外设范围：遥控器 + 手柄</span>
+      <span class="pt">第一版优先实现遥控器</span>
       <span class="pt">守护生命周期只跟总开关走</span>
     </div>
   </header>
 
+  <div style="margin-top:16px;background:#EEF5FF;border:1px solid #C9DAFF;border-radius:14px;padding:13px 20px;font-size:14px;color:#1F4BC4"><b>外设范围说明：</b>Pilot 面向的外设包括<b>遥控器</b>与<b>手柄</b>两类。手柄是整体规划的一部分，只是手柄本身不如遥控器贴合当前操作场景，因此<b>第一版优先实现并稳定遥控器</b>，手柄在输入适配层预留扩展位、后续阶段接入。</div>
+
   <!-- 01 App 与守护交互简图 -->
   <section>
     <div class="sec-head"><span class="sec-num">01</span><h2>App 与守护进程怎么配合</h2></div>
-    <p class="sec-desc">两个独立的东西：App 是你看得见的设置面板；守护是躲在后台替你接管遥控器的执行者。它俩之间只通过「启停 + 配置文件 + 状态回报」打交道。</p>
+    <p class="sec-desc">App 是用户使用的配置面板；守护是在后台执行输入分发的独立进程。两者只通过「启停控制、配置文件、状态回报」三种方式协作。</p>
 
     <div class="card">
       <div class="coop">
         <!-- App -->
         <div class="box-app">
           <div class="box-title">Pilot App <span class="state-tag st-gray" style="background:var(--blue-soft);color:var(--blue)">普通应用</span></div>
-          <div class="box-sub">你打开它来改设置、拨总开关；平时可以关掉。</div>
-          <div class="feat"><b>拨总开关</b> · <span>开 = 让守护干活；关 = 停掉守护</span></div>
+          <div class="box-sub">用户用来改配置、拨总开关的界面；平时可以关闭。</div>
+          <div class="feat"><b>拨总开关</b> · <span>开 = 让守护接管外设；关 = 停掉守护</span></div>
           <div class="feat"><b>写配置</b> · <span>把角标样式、快捷键、应用规则写进配置文件</span></div>
           <div class="feat"><b>管守护</b> · <span>用 Root 拉起 / 停止守护进程</span></div>
           <div class="feat"><b>看状态</b> · <span>显示守护现在到底在不在运行</span></div>
@@ -192,9 +195,9 @@
         <div class="box-daemon">
           <div class="box-title">PilotDaemon 守护 <span class="state-tag st-green">后台常驻</span></div>
           <div class="box-sub">拥有 Root 权限的独立进程，生命周期不绑 App。</div>
-          <div class="feat"><b>接管遥控器输入</b> · <span>总开关开时接管，让按键按规则发出去</span></div>
+          <div class="feat"><b>接管外设输入</b> · <span>总开关开时接管外设节点，按映射规则分发操作</span></div>
           <div class="feat"><b>读配置执行</b> · <span>按 App 写的配置决定快捷键、默认模式和外观</span></div>
-          <div class="feat"><b>跨屏分发</b> · <span>把遥控操作送到当前目标屏（平板或外接屏）</span></div>
+          <div class="feat"><b>跨屏分发</b> · <span>把外设操作送到当前目标屏（平板或外接屏）</span></div>
           <div class="feat"><b>画反馈</b> · <span>在目标屏右上角常显模式角标，鼠标模式画光标</span></div>
         </div>
       </div>
@@ -202,23 +205,24 @@
       <!-- What goes in and out -->
       <div class="input-strip">
         <div class="strip-flow">
-          <div class="pill-node"><b>遥控器输入</b><span>按键 / 方向 / 确认</span></div>
+          <div class="pill-node"><b>外设输入</b><span>遥控器（第一版优先）<br>手柄（后续阶段接入）</span></div>
           <div class="arr-r">→</div>
-          <div class="pill-node" style="background:#EEF5FF;border-color:#9DBBFF"><b>PilotDaemon 按配置分发</b><span>当前目标屏 + 当前操作模式</span></div>
+          <div class="pill-node" style="background:#EEF5FF;border-color:#9DBBFF"><b>适配映射 → 通用路由</b><span>物理输入映射为逻辑动作，再按目标屏与模式分发</span></div>
           <div class="arr-r">→</div>
           <div class="screens-two">
             <div class="scr-mini">平板屏<span>ZUI 原生桌面 / 应用</span></div>
             <div class="scr-mini">外接屏<span>ZUI 原生外屏 / 应用</span></div>
           </div>
         </div>
-        <div class="off-line">总开关 OFF 时：守护进程不在，遥控器按键直接走系统原生输入，和没装 Pilot 一模一样。</div>
+        <div class="off-line">总开关 OFF 时：守护进程不运行，外设输入直接走系统原生输入通道，与未安装 Pilot 时一致。第一版守护只启用遥控器输入源，手柄输入源接口预留暂不启用。</div>
       </div>
     </div>
   </section>
 
   <!-- 02 状态 + 配合流程 -->
   <section>
-    <div class="sec-head"><span class="sec-num">02</span><h2>状态与配合流程（对应你定的 4 条规则）</h2></div>
+    <div class="sec-head"><span class="sec-num">02</span><h2>状态与配合流程</h2></div>
+    <p class="sec-desc">守护进程的生命周期只跟随总开关变化，与 App 窗口是否打开相互独立。以下 4 条为生命周期基本规则。</p>
 
     <div class="card">
       <div class="sm">
@@ -229,13 +233,13 @@
             <li>总开关处于 OFF</li>
             <li>后台没有 Pilot 守护进程</li>
             <li>屏幕没有角标和光标</li>
-            <li>遥控器 100% 原生</li>
+            <li>外设输入 100% 走系统原生</li>
           </ul>
         </div>
 
         <div class="sm-mid">
           <div class="sm-edge">
-            <b>拨 ON / App 打开发现守护死了</b>
+            <b>拨 ON / App 启动自检未运行</b>
             <div class="arr">──→</div>
             <span>App 用 Root 拉起守护</span>
           </div>
@@ -248,24 +252,24 @@
 
         <div class="state-card on">
           <span class="state-tag st-green">状态 B · 运行中</span>
-          <div class="state-name">守护在后台干活</div>
+          <div class="state-name">守护正常运行中</div>
           <ul>
             <li>总开关处于 ON</li>
-            <li>守护独立常驻，接管遥控器</li>
+            <li>守护独立常驻，接管外设输入</li>
             <li>目标屏右上角常显模式角标</li>
             <li>按当前模式分发到目标屏</li>
           </ul>
         </div>
       </div>
 
-      <div class="hold-strip">保持状态 B 不变的两件事：① 你自己把 App 关掉 / 划掉，守护照常运行；② 守护意外崩溃时先自动回到原生输入，等你下次打开 App 再拉回状态 B。</div>
+      <div class="hold-strip">状态 B 不受干扰的两种情形：① 关闭或划掉 App 窗口，只要总开关仍为 ON，守护照常运行；② 守护意外崩溃时立即恢复原生输入，待下次打开 App 时自动重新拉起。</div>
     </div>
 
     <div class="grid4" style="margin-top:14px">
-      <div class="rule"><div class="n">1</div><h4>Root 你来授权</h4><p>你在 KernelSU 给 App 开 Root 权限（首次授权后重开一次 App）。有 Root 就够权限拉起和停止守护。</p></div>
-      <div class="rule"><div class="n">2</div><h4>App 打开自检拉起</h4><p>只要总开关是 ON，App 一打开就检查守护：活着不动它，死了 / 版本不对就自动重新拉起。</p></div>
+      <div class="rule"><div class="n">1</div><h4>Root 权限授权</h4><p>由用户在 KernelSU 管理器中给 App 授予 Root 权限（首次授权后重开一次 App）。获得 Root 后即可自行拉起和停止守护。</p></div>
+      <div class="rule"><div class="n">2</div><h4>App 打开自检拉起</h4><p>只要总开关为 ON，App 启动时即检查守护：运行正常则保持不动，异常退出或版本不一致则自动重新拉起。</p></div>
       <div class="rule"><div class="n">3</div><h4>关总开关切断进程</h4><p>拨 OFF 不只是“不路由”，而是把守护进程一起停掉、清掉锁，确保后台完全干净。</p></div>
-      <div class="rule"><div class="n">4</div><h4>关 App 不杀守护</h4><p>App 关闭或从后台划掉，总开关又没关，守护就继续活着干活，不跟 App 绑生死。</p></div>
+      <div class="rule"><div class="n">4</div><h4>关闭 App 不影响守护</h4><p>App 关闭或从后台划掉，只要总开关未关，守护继续独立运行，不随 App 退出。</p></div>
     </div>
   </section>
 
@@ -274,7 +278,7 @@
     <div class="sec-head"><span class="sec-num">03</span><h2>配置怎么流转：App 写，守护读</h2></div>
     <div class="card">
       <div class="cfg-flow">
-        <div class="cfg-step"><b>① 你在 App 改设置</b><span>改开关、外观、快捷键或某 App 模式</span></div>
+        <div class="cfg-step"><b>① 在 App 中改设置</b><span>修改开关、外观、快捷键或某 App 模式</span></div>
         <div class="cfg-arr">→</div>
         <div class="cfg-step"><b>② App 写配置文件</b><span>一次写完整再替换，守护不会读到半句</span></div>
         <div class="cfg-arr">→</div>
@@ -289,13 +293,13 @@
           <p>角标图标样式、透明度、大小；鼠标移动速度等外观参数。改了立即生效。</p>
         </div>
         <div class="cfg-item">
-          <h4>按键 → 动作映射（不写死键码）</h4>
-          <p>守护内部只认“逻辑动作”。哪个物理键触发哪个动作由配置决定，以后换键或换遥控器只改映射，不改架构。</p>
+          <h4>物理输入 → 逻辑动作映射</h4>
+          <p>守护核心只处理「逻辑动作」。遥控器按键（以及后续手柄的按键 / 十字键）触发哪个动作由映射配置决定，新增外设只需补充映射，不改路由核心。</p>
           <div class="actions"><span class="act">切目标屏</span><span class="act">切原生/鼠标</span><span class="act">回主页</span><span class="act">返回</span><span class="act">菜单</span></div>
         </div>
         <div class="cfg-item">
           <h4>哪些 App 用哪种模式</h4>
-          <p>默认规则 + 每个 App 的单独偏好。你在 App 列表里改、或用快捷键切换，都存成模式偏好供守护读取。</p>
+          <p>默认规则 + 每个 App 的单独偏好。在 App 列表中修改或用快捷键切换时，都会写入该应用的偏好配置供守护读取。</p>
         </div>
       </div>
     </div>
@@ -304,7 +308,8 @@
   <!-- 04 两种操作模式图例 -->
   <section>
     <div class="sec-head"><span class="sec-num">04</span><h2>两种操作模式图例</h2></div>
-    <p class="sec-desc">路由开启时，当前目标屏处于下面哪一种模式，看右上角的小图标就能一眼分清：<b>图标在右上角的哪块屏，当前就在遥控哪块屏。</b></p>
+    <p class="sec-desc">路由开启时，当前目标屏处于哪一种操作模式，通过右上角常显图标即可区分：<b>图标显示在哪块屏的右上角，当前就在控制哪块屏。</b></p>
+    <div style="margin-bottom:16px;background:var(--blue-soft);border:1px solid var(--blue-mid);border-radius:12px;padding:10px 16px;font-size:13.5px;color:#1F4BC4;font-weight:600">图例说明：本节优先给出<b>遥控器图例</b>（对应第一版实现范围）；其他外设（如手柄）的图例与操作说明将在后续接入阶段补充。</div>
 
     <div class="modes">
       <!-- Native -->
@@ -322,7 +327,7 @@
 
         <ul class="mode-list">
           <li><b>画面表现</b><span>没有自绘鼠标光标，走系统和应用自带的焦点框（蓝框高亮）。</span></li>
-          <li><b>操作感觉</b><span>跟原生遥控器一样：方向键在按钮/卡片间移动焦点，确认键执行。</span></li>
+          <li><b>操作感觉</b><span>与遥控器原生操作一致：方向键在按钮/卡片间移动焦点，确认键执行。</span></li>
           <li><b>默认用在</b><span>TV 版应用（Leanback）、ZUI 平板与外屏桌面、系统界面、Pilot 自己的设置页。</span></li>
         </ul>
       </div>
@@ -350,12 +355,12 @@
     </div>
 
     <div class="rule-bar">
-      <b>默认规则（你已拍板的方案 A）：</b>TV 应用默认「原生遥控」，普通应用默认「模拟鼠标」，桌面与系统界面强制「原生遥控」。
-      <div class="small">支持按单个 App 记忆偏好；也支持通过「App 里配置好的快捷键」手动切换当前模式。右上角常显角标跟着当前模式实时换图标。</div>
+      <b>默认模式规则：</b>TV 应用默认「原生遥控」，普通应用默认「模拟鼠标」，桌面与系统界面强制「原生遥控」。
+      <div class="small">支持按单个 App 记忆偏好，并支持通过 App 中配置的快捷键手动切换当前模式。右上角常显角标随当前模式实时切换图标。</div>
     </div>
   </section>
 
-  <footer>y700-pilot · 架构原型 v0.3 精简版 · 技术实现细节见仓库 docs/ 目录，不在本页展开</footer>
+  <footer>y700-pilot · 外设控制架构原型 · 整体面向遥控器与手柄，第一版优先实现遥控器</footer>
 </div>
 </body>
 </html>
