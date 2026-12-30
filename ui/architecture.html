@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>y700-pilot 架构原型 v0.1 — App 与守护配合 · 路由开关动作</title>
+<title>y700-pilot 架构原型 v0.2 — App 与守护配合 · 路由开关动作</title>
 <style>
   :root{
     --blue:#2B6BFF; --blue-soft:#EEF4FF; --blue-mid:#C9DAFF; --blue-deep:#1A47B8;
@@ -188,7 +188,7 @@
 <div class="wrap">
 
   <header class="hero">
-    <div class="eyebrow"><span>y700-pilot · 双屏遥控领航</span><span class="tag-dark">架构原型 v0.1 · 供思路评审（非视觉稿 / 无业务代码）</span></div>
+    <div class="eyebrow"><span>y700-pilot · 双屏遥控领航</span><span class="tag-dark">架构原型 v0.2 · 供思路评审（非视觉稿 / 无业务代码）</span></div>
     <h1>ZUI 管显示与桌面，Pilot 只管小米遥控器</h1>
     <p>这一版专门对齐两件事：<b>App 与 root 守护进程怎么分工配合</b>，以及<b>「遥控器路由开关」打开和关闭时到底发生什么</b>。ZUI 桌面、投屏模式、分辨率与画面链路完全保持原生。</p>
     <div class="chips">
@@ -214,12 +214,12 @@
         </ul>
       </div>
       <div class="card state-card c2">
-        <div class="kicker">开关层 · 你在 App 首页拨的总开关</div>
+        <div class="kicker">总闸层 · 你在 App 首页拨的总开关</div>
         <h3>② 遥控器路由开不开（route_enabled）</h3>
         <div><span class="pill pill-blue">route_enabled = true / false</span></div>
         <ul class="kv">
-          <li><b>开（ON）：</b>守护 <code>EVIOCGRAB</code> 独占遥控器节点，接管按键并定向分发，画右上角角标和鼠标光标。</li>
-          <li><b>关（OFF）：</b>守护<b>关闭 grab 文件句柄、彻底松手</b>，遥控器立刻回到系统原生；守护进程保留待命，不碰输入。</li>
+          <li><b>开（ON）：</b>守护进程在跑，<code>EVIOCGRAB</code> 独占遥控器节点，接管按键并定向分发，画右上角角标和光标。</li>
+          <li><b>关（OFF）：</b><b>连守护进程一起切断退出</b>！释放 grab、撤走角标光标、清掉后台。内存里没有任何 Pilot 守护。</li>
         </ul>
       </div>
       <div class="card state-card c3">
@@ -232,7 +232,7 @@
         </ul>
       </div>
     </div>
-    <div class="banner">一句话串起来：<b>开关②决定“Pilot 插不插手遥控器”；状态③只决定“插手之后，把按键翻译成方向键还是鼠标动作”。</b></div>
+    <div class="banner">一句话串起来：<b>开关②是守护的“总闸”——ON 守护必在且接管遥控，OFF 守护进程直接退出、纯原生；状态③只决定“接管后把按键翻译成方向键还是鼠标”。App 自己的窗口开关跟它们都没关系。</b></div>
   </section>
 
   <!-- Section 2 -->
@@ -263,7 +263,7 @@
             <div class="mod highlight"><b>KeyRouter（大脑）</b><span>维护 targetDisplayId、长短按计时、已按下未抬起键集合。</span></div>
             <div class="mod highlight"><b>PointerEngine</b><span>光标移动/点击/滚轮/横滑/拖动锁；判前台包原生还是鼠标。</span></div>
             <div class="mod highlight"><b>OverlayLayers</b><span>SurfaceControl 纯几何角标与光标；SF linkToDeath + 8s 熔断 + TRUSTED_OVERLAY。</span></div>
-            <div class="mod"><b>ConfigWatcher</b><span>每 500ms 看配置文件 mtime，原子换配置快照，开关热生效。</span></div>
+            <div class="mod"><b>ConfigWatcher</b><span>每 500ms 看配置文件 mtime，原子换配置快照（透明度、快捷键等热生效）。</span></div>
             <div class="mod"><b>LifecycleLock</b><span>mkdir 单实例锁 + pid 核对 + APK stamp 版本校验，防双守护。</span></div>
           </div>
           <div class="mod"><b>唯一由 App 拉起的动作</b><span>App 通过 <code>su 0 -c</code> 执行 <code>CLASSPATH=&lt;apk&gt; setsid nohup app_process … PilotDaemon</code>。拉起后守护独立存活。</span></div>
@@ -286,7 +286,7 @@
         <div class="lane">
           <div class="lane-title">Pilot App <span class="pill pill-blue">普通应用</span></div>
           <div class="lane-sub">com.y700.pilot · 普通 LAUNCHER Activity<br><b>不声明 HOME / SECONDARY_HOME</b></div>
-          <div class="mod highlight"><b>首页总开关与状态卡</b><span>拨 route_enabled；读状态文件显示守护是否真在跑、是否已 grab。划掉 App 不影响守护。</span></div>
+          <div class="mod highlight"><b>首页总开关与状态卡</b><span>拨 route_enabled：ON 时确保守护活着（死了自动拉起），OFF 时把守护进程一并切断。划掉 App 不影响守护。</span></div>
           <div class="mod highlight"><b>配置与模式页</b><span>角标外观/透明度、快捷键映射、应用单独模式（读改 modes/）。</span></div>
           <div class="mod highlight"><b>守护管理（只用 root 启停进程）</b><span>拉起守护、升级换版本（先停旧确认退出再启新）、维护页「停止守护进程 / 紧急释放」。Root 未授权则提示去 KernelSU 开权限。</span></div>
           <div class="mod"><b>绝不碰的东西</b><span>不读 evdev、不自己画悬浮窗、不碰 HOME/投屏/分辨率/抓帧。</span></div>
@@ -317,7 +317,7 @@
 
       <div class="chan-list">
         <div class="chan"><b>① 为什么不用 Binder 长连接？</b>守护是独立 root 进程、App 是普通进程且可能随时划掉。文件契约 + 心跳让两边各自独立生死，App 不在场守护照样稳，也没有 Binder 断连重绑复杂度。</div>
-        <div class="chan"><b>② App 怎么知道守护“真开了”而不是“配置写了”？</b>看守护回写的 daemon_status.properties：<code>route_enabled_applied=true</code> 且 <code>grab_state=GRABBED</code> 且心跳新鲜，App 才把状态灯显示为绿色接管中。</div>
+        <div class="chan"><b>② App 怎么知道守护“真开了”而不是“配置写了”？</b>看守护回写的 daemon_status.properties：<code>grab_state=GRABBED</code> 且 pid 存活、心跳新鲜，App 才把状态灯显示为绿色接管中。</div>
         <div class="chan"><b>③ 极端安全兜底：进程意外死亡</b>Linux 内核自动关闭其打开的 evdev fd 并释放 EVIOCGRAB，物理遥控立刻恢复原生；SurfaceFlinger 自动回收其角标/光标图层，不留死图标。</div>
       </div>
     </div>
@@ -330,8 +330,8 @@
       <div class="card">
         <h3 style="margin:0 0 12px;font-size:17px">开启那一刻，按顺序做这 6 件事</h3>
         <ol class="steps">
-          <li><b>App 原子落盘 <code>route_enabled=true</code></b><p>用户在首页拨开「遥控器路由」总开关，App 立即更新 UI 开关状态，并写 config.properties。</p></li>
-          <li><b>App 确认守护在跑且版本对得上</b><p>读 daemon_status.properties 看心跳（&lt;3s）与 stamp：没跑 → 用 root 拉起 PilotDaemon；已在跑（例如刚从 OFF 拨回 ON）→ <b>不用重启进程</b>，直接等守护热加载配置。</p></li>
+          <li><b>App 原子落盘 <code>route_enabled=true</code></b><p>用户在首页拨开「遥控器路由」总开关，App 先把「用户希望守护常驻运行」的意图写进 config.properties 持久保存。</p></li>
+          <li><b>App 确认守护进程已启动</b><p>OFF 时守护进程是彻底退出的，所以拨回 ON 时 App 用 root 重新执行 <code>app_process</code> 拉起新守护（约 1～2s）；若 App 打开自检时发现总开关 ON 而守护已活着且版本 stamp 一致 → 直接复用，不重复拉。</p></li>
           <li><b>守护 500ms 内看到开关为 true，去找遥控器节点</b><p>扫所有输入节点名，匹配「遥控 / remote」；若遥控器休眠未建节点则标记 REMOTE_DISCONNECTED，后台低频重扫，绝不报错退出进程。</p></li>
           <li><b>EVIOCGRAB 独占成功 → 进入 GRABBED</b><p>若 grab 失败（比如有别的程序先独占）：<b>不降级只读监听</b>（防双触发/吞键），关闭 fd 并在状态文件写明 GRAB_FAILED 给 App 看。</p></li>
           <li><b>初始化目标屏 targetDisplayId</b><p>守护刚启动默认回平板屏 <code>0</code>；用 DisplayManager 动态找当前物理外屏 extId（排除虚拟屏）。之后长按 ≡ 在 0 ↔ extId 间切换。</p></li>
@@ -416,40 +416,39 @@
 
   <!-- Section 4 -->
   <section>
-    <div class="sec-head"><span class="sec-num">04</span><h2>路由关闭 OFF：从拨开关到恢复纯原生的精确动作序列</h2></div>
-    <p class="sec-desc">目标：<b>0.5～0.8 秒内，遥控器回到“和根本没装 Pilot 一模一样”的状态</b>——没有角标、没有光标、不吞键、不留按着不放的手指头。</p>
+    <div class="sec-head"><span class="sec-num">04</span><h2>总开关拨 OFF：直接切断守护进程，彻底回到纯原生</h2></div>
+    <p class="sec-desc">按你的第 3 条规则：<b>关闭总开关 = 守护进程也一起退出</b>，不在后台留待命进程。目标：屏幕上无角标无光标、节点无人 grab、内存里查不到 PilotDaemon，遥控器 100% 原生。</p>
 
     <div class="grid2">
       <div class="card">
-        <div style="margin-bottom:10px"><span class="pill pill-gray">默认采用：守护保留待命，只释放 grab</span></div>
+        <div style="margin-bottom:10px"><span class="pill pill-gray">OFF 终态：守护进程不存在（0 后台）</span></div>
         <ol class="steps off">
-          <li><b>App 原子写 <code>route_enabled=false</code></b><p>App 首页大开关立即变为关，并在下方显示「正在释放遥控器…」（等守护状态回执后变成「已恢复原生」）。</p></li>
-          <li><b>守护 ≤500ms 读到变更，先关门不再收键</b><p>KeyRouter 在同步锁内把 <code>accepting</code> 置 false：后续从 grab 读到的残留包不再走鼠标/路由派发，避免关到一半又注入一次。</p></li>
-          <li><b>清理“按着没松手”的状态（最关键的安全细节）</b><p>① 取消所有长短按定时器（≡ 520ms、‹ 600ms、房子计时器全部 cancel，防止关路由后定时器幽灵触发）；② 若鼠标正在拖动锁/横滑，给原目标屏补触点 <code>UP</code> 再复位坐标；③ 维护一份 <code>已注入 DOWN 但还没补 UP 的原生按键</code> 集合，逐个补 <code>UP</code>——防止你正好按着 OK 拨开关导致电视/桌面卡住连发。</p></li>
-          <li><b>关闭所有已 grab 的遥控器 fd（松手）</b><p>执行 <code>Os.close(fd)</code>。Linux 内核在 fd close 时<b>立即释放 EVIOCGRAB</b>。从此刻起，新的物理按键直接由内核交给 Android InputReader，Pilot 完全收不到也不再插手。</p></li>
-          <li><b>两块屏的角标和光标全部撤下</b><p>只本地释放 Surface 句柄、清理图层缓存，不把隐藏事务刷到失效 SF 句柄上。两块屏右上角都不留图标。</p></li>
-          <li><b>守护写状态回执，进入低功耗待命</b><p>写 <code>daemon_status.properties</code>：<code>grab_state=STANDBY_OFF</code>、<code>route_enabled_applied=false</code>。App 下次读状态（≤1s）显示绿色徽标「已关闭 · 原生遥控输入」。守护进程本身保留，不占输入节点。</p></li>
+          <li><b>App 先落盘 <code>route_enabled=false</code></b><p>把「用户主动关了」持久化记下来。这一步非常关键：之后哪怕 App 重开，也不会因为它“发现守护没活”就把守护偷偷拉起来。</p></li>
+          <li><b>App 发起优雅停止，给守护最多 ~1.5s 自己收尾</b><p>例如移除守护锁目录（或写停止标记），守护主循环每 1.5s 自检一次，发现停令后主动走优雅退出。</p></li>
+          <li><b>守护退出前的收尾动作（做得到就做，做不到有内核兜底）</b><p>① 取消所有长短按定时器（≡、‹、房子计时器全部 cancel）；② 给鼠标未抬起的触点补 <code>UP</code>、给已注入 DOWN 未 UP 的原生键补 <code>UP</code>；③ 关闭所有 grab 的遥控器 fd 释放 <code>EVIOCGRAB</code>；④ 本地释放角标与光标 Surface。</p></li>
+          <li><b>App 超时未退则强停（先核对身份再杀）</b><p>若超过约 2s 守护还没退出，App 用 root 执行 <code>kill</code>（杀前核对 <code>/proc/&lt;pid&gt;/cmdline</code> 确实含 PilotDaemon）。即使直接强杀：内核关闭 fd 也会立刻释放 grab，SurfaceFlinger 也会自动回收图层。</p></li>
+          <li><b>App 清场核验</b><p>确认系统里已无 PilotDaemon 进程，清掉 <code>/data/local/tmp/.y700_pilot.lock</code> 与 pid/stamp 残留文件；首页总开关下方显示「已停止 · 纯原生输入」。</p></li>
+          <li><b>再拨回 ON 时怎么恢复</b><p>走第 03 节的开启流程：App 用 root 重新拉起 PilotDaemon（约 1～2s）→ 重新 grab 节点 → 亮角标 → 回写状态。默认目标屏回平板屏 <code>0</code>。</p></li>
         </ol>
       </div>
 
       <div>
         <h3 style="margin:0 0 10px;font-size:16px">开 / 关行为对照表</h3>
         <table>
-          <thead><tr><th style="width:32%">对比项</th><th>路由 ON（接管中）</th><th>路由 OFF（已松手）</th></tr></thead>
+          <thead><tr><th style="width:32%">对比项</th><th>总开关 ON</th><th>总开关 OFF</th></tr></thead>
           <tbody>
-            <tr><td><b>谁持有 EVIOCGRAB</b></td><td class="c-ok">PilotDaemon 守护</td><td class="c-off">无人持有（交还系统 InputReader）</td></tr>
-            <tr><td><b>物理按键第一落点</b></td><td>PilotDaemon（独占读取后重新注入）</td><td class="c-off">Android 原生输入链路，Pilot 完全收不到</td></tr>
-            <tr><td><b>跨屏定向按键</b></td><td class="c-ok">按 targetDisplayId 定向发到指定屏</td><td class="c-off">关闭，走 ZUI 原生默认焦点屏</td></tr>
-            <tr><td><b>模拟鼠标 / 长按切模式</b></td><td class="c-ok">生效（auto / 记忆 / 快捷键映射）</td><td class="c-off">全部失效；配置照常保存，下次开生效</td></tr>
-            <tr><td><b>右上角角标与光标</b></td><td class="c-ok">角标常显在目标屏；光标按鼠标态显示</td><td class="c-off">两屏角标、光标全部消失，零视觉痕迹</td></tr>
-            <tr><td><b>音量± / 电源键</b></td><td>守护原样透传系统全局</td><td class="c-off">原生直达，不经守护</td></tr>
-            <tr><td><b>App 关掉/划掉后台</b></td><td>守护照跑、路由不断</td><td class="c-off">守护继续待命（或已被手动停止）</td></tr>
-            <tr><td><b>再次打开开关恢复耗时</b></td><td>—</td><td class="c-ok">≤0.5～0.8s（热加载重 grab，不重启进程）</td></tr>
+            <tr><td><b>PilotDaemon 进程</b></td><td class="c-ok">存在（uid=0 独立常驻）</td><td class="c-off"><b>不存在</b>（被 App 切断退出，0 后台）</td></tr>
+            <tr><td><b>谁持有 EVIOCGRAB</b></td><td class="c-ok">PilotDaemon 守护</td><td class="c-off">无人持有（系统原生 InputReader 直接收）</td></tr>
+            <tr><td><b>物理按键第一落点</b></td><td>PilotDaemon（独占后重新定向注入）</td><td class="c-off">Android 原生输入链路，100% 原生手感</td></tr>
+            <tr><td><b>跨屏定向与模拟鼠标</b></td><td class="c-ok">生效（长按≡切屏、长按‹切模式、auto 规则）</td><td class="c-off">全部关闭；App 里仍可先改好配置，下次开生效</td></tr>
+            <tr><td><b>右上角角标与光标</b></td><td class="c-ok">角标常显在目标屏；光标按鼠标态显示</td><td class="c-off">随进程退出全部撤掉，零视觉痕迹</td></tr>
+            <tr><td><b>关掉 App 窗口本身</b></td><td class="c-ok">守护照跑，不受影响</td><td class="c-off">守护本来就停着，保持纯原生</td></tr>
+            <tr><td><b>从 ON ↔ OFF 切换耗时</b></td><td class="c-ok">拉起新守护约 1～2s</td><td class="c-off">停止守护约 0.5～2s</td></tr>
           </tbody>
         </table>
         <div class="card" style="margin-top:12px;padding:14px 16px;background:#FFFBEB;border-color:#FCE3B5">
-          <b style="color:#92400E;font-size:13.5px">为什么 OFF 期间按键不保证“发给你上次锁的外屏”？</b>
-          <p style="margin:4px 0 0;color:#78350F;font-size:12.8px">因为 OFF 就是放弃拦截、交还原生 ZUI。ZUI 原生把遥控器按键发给哪块屏由系统自己的焦点决定——这正好是我们不碰投屏/桌面所换来的纯净与稳定。想要跨屏定向，把路由打开即可。</p>
+          <b style="color:#92400E;font-size:13.5px">OFF 期间遥控器按键去哪？</b>
+          <p style="margin:4px 0 0;color:#78350F;font-size:12.8px">完全由原生 ZUI 决定（跟随 ZUI 当前系统输入焦点屏）。Pilot 进程都不在了，自然不可能干预任何按键。要跨屏定向到指定屏，重新打开总开关即可。</p>
         </div>
       </div>
     </div>
@@ -457,32 +456,32 @@
 
   <!-- Section 5 -->
   <section>
-    <div class="sec-head"><span class="sec-num">05</span><h2>「路由关（待命）」「停止守护进程」「守护意外崩溃」不是一回事</h2></div>
+    <div class="sec-head"><span class="sec-num">05</span><h2>三种“关了/没了”对比：App 窗口关、总开关关、守护意外死</h2></div>
     <div class="grid3">
-      <div class="card" style="border-top:4px solid #64748B">
-        <h3 style="margin:0 0 8px;font-size:17px">A. 路由开关拨 OFF（日常总开关）</h3>
+      <div class="card" style="border-top:4px solid var(--green)">
+        <h3 style="margin:0 0 8px;font-size:17px">A. 用户关闭 App 窗口（总开关仍 ON）</h3>
         <ul class="kv">
-          <li><b>进程：</b>保留在后台待命，1s 一次轻量心跳，不碰输入节点。</li>
-          <li><b>遥控器：</b>100% 原生输入。</li>
-          <li><b>恢复 ON：</b><b>≤0.5～0.8s</b> 热加载重新 grab，无需 root 重新拉进程。</li>
-          <li><b>适用：</b>临时用回触屏/外接鼠标或原生遥控手感，随手开关。</li>
+          <li><b>动作本质：</b>只是关掉一个配置界面（划掉任务卡 / 退出 Activity）。</li>
+          <li><b>守护进程：</b><b>继续活着</b>（uid=0 独立进程，不受 App 生命周期绑定）。</li>
+          <li><b>遥控器与角标：</b>路由照常、长按≡切屏照常、右上角角标照常显示。</li>
+          <li><b>下次打开 App：</b>读到心跳新鲜、pid 存活、stamp 一致 → <b>不重启守护</b>，只把界面同步成真实状态。</li>
         </ul>
       </div>
       <div class="card" style="border-top:4px solid #334155">
-        <h3 style="margin:0 0 8px;font-size:17px">B. 停止守护进程（维护页按钮）</h3>
+        <h3 style="margin:0 0 8px;font-size:17px">B. 用户把总开关拨 OFF</h3>
         <ul class="kv">
-          <li><b>进程：</b>App 通过 root 停止 PilotDaemon（优先优雅停 + 核对 cmdline 后清残留 pid），清空锁目录。</li>
-          <li><b>遥控器：</b>进程退出关闭所有 fd，内核立即释放 grab，100% 原生。</li>
-          <li><b>恢复 ON：</b>需要 App 有 root，重新走 <code>app_process</code> 拉起（约 1～2s）。</li>
-          <li><b>适用：</b>APK 升级换守护、完全不想后台有进程、排查故障时彻底退出。</li>
+          <li><b>动作本质：</b>用户明确说“我不想让 Pilot 接管了”。</li>
+          <li><b>守护进程：</b><b>被 App 用 root 切断退出</b>，确认死透并清锁，不留后台。</li>
+          <li><b>遥控器与角标：</b>grab 释放、角标光标全消失，100% 纯原生。</li>
+          <li><b>下次拨回 ON：</b>App 用 root 重新拉起守护（约 1～2s），targetDisplayId 默认回 0。</li>
         </ul>
       </div>
-      <div class="card" style="border-top:4px solid var(--green)">
-        <h3 style="margin:0 0 8px;font-size:17px">C. 守护异常死亡（kill -9 / 崩溃）</h3>
+      <div class="card" style="border-top:4px solid #D97706">
+        <h3 style="margin:0 0 8px;font-size:17px">C. 守护意外死亡（kill -9 / 崩溃）</h3>
         <ul class="kv">
-          <li><b>遥控器不会死：</b>Linux 内核在进程死亡关闭文件描述符时<b>自动释放 EVIOCGRAB</b>，物理遥控立刻恢复系统原生。</li>
-          <li><b>角标不残留：</b>SurfaceControl 图层挂在守护进程上，SurfaceFlinger 检测到连接断开自动清理图层（且我们有 SF linkToDeath 防反向雪崩）。</li>
-          <li><b>如何恢复：</b>App 下次打开发现心跳超过 3s 未更新 → 若 route_enabled=true 自动重新拉起守护（默认目标屏回 0）。</li>
+          <li><b>当下安全兜底：</b>内核在进程死亡关闭文件描述符时<b>自动释放 EVIOCGRAB</b>，SF 自动回收图层 → 遥控立刻恢复原生，角标不留尸。</li>
+          <li><b>App 未打开时：</b>先保持原生用着，不会失灵卡死；等下次打开 App 自动恢复。</li>
+          <li><b>App 打开后：</b>因为总开关仍是 ON，App 自检发现心跳超 3s 或进程不在 → <b>自动用 root 重新拉起守护</b>（无需用户手动点）。</li>
         </ul>
       </div>
     </div>
@@ -513,8 +512,8 @@
         <dl><dt>检测</dt><dd>周期与切屏前用 DisplayManager 动态查物理外屏（排除 FLAG_VIRTUAL 虚拟屏）。</dd><dt>保护</dt><dd>若当前 targetDisplayId 指向的外屏没了 → 先给鼠标补 UP → targetDisplayId 回落 0 → 角标与光标立刻搬回平板右上角，绝不往不存在的屏发键。</dd></dl>
       </div>
       <div class="scenario">
-        <h4>临时想 100% 原生手感 <span class="pill pill-gray">一键松手</span></h4>
-        <dl><dt>路径 1</dt><dd>App 首页拨总开关 OFF：0.5s 内释放 grab、清触点、藏图标，守护待命。</dd><dt>路径 2（应急）</dt><dd>维护页「紧急释放并停止守护」：直接杀守护进程，连进程一起退掉，按完即纯原生。</dd></dl>
+        <h4>想临时回到纯原生 <span class="pill pill-gray">关总闸即净</span></h4>
+        <dl><dt>操作</dt><dd>在 App 里把总开关拨 OFF（或点维护页的停止守护，二者都会把 route_enabled 记为 false 并切断守护进程）。</dd><dt>恢复</dt><dd>随时把总开关拨回 ON，App 自动用 root 拉起守护恢复接管。</dd></dl>
       </div>
     </div>
   </section>
@@ -549,7 +548,7 @@
             <div class="tile">角标与外观<span>样式 · 透明度 · 大小</span></div>
             <div class="tile">快捷键映射<span>长按≡ / 房子长按 / 语音</span></div>
             <div class="tile">应用单独模式<span>逐个指定原生 / 鼠标</span></div>
-            <div class="tile">维护与日志<span>停止守护 · 紧急释放</span></div>
+            <div class="tile">维护与日志<span>重启守护 · 运行日志</span></div>
           </div>
         </div>
       </div>
@@ -557,7 +556,7 @@
         <div class="card">
           <h3 style="margin:0 0 10px;font-size:17px">App 能做什么、不能做什么（架构约束）</h3>
           <ul class="kv" style="font-size:14px">
-            <li><b>能：</b>读写自己的配置与 modes 文件（这部分不需要 root）；用 root 启动/停止守护进程；读状态文件展示真实运行情况；提供「紧急释放遥控器」按钮。</li>
+            <li><b>能：</b>读写自己的配置与 modes 文件（这部分不需要 root）；在总开关 ON 时用 root 拉起/补拉守护，在总开关 OFF 时用 root 切断守护进程；读状态文件展示真实运行情况。</li>
             <li><b>不能（设计上就不写这些代码）：</b>不声明 HOME / SECONDARY_HOME；不 grab 遥控器；不自己画悬浮窗角标（统一由守护画，保证 App 划掉后角标不丢）；不碰投屏模式、分辨率、HDMI、抓帧回显、任务栏。</li>
             <li><b>根目录里没有任何旧包袱：</b>平板已是全新刷机系统，ZUI 桌面默认就是它自己，Pilot 装上去只是多一个普通设置 App + 一个按需拉起的 root 守护。</li>
           </ul>
@@ -569,27 +568,32 @@
 
   <!-- Section 8 -->
   <section>
-    <div class="sec-head"><span class="sec-num">08</span><h2>最后请你核对这 3 个细节（是我按你的选择推出来的默认值）</h2></div>
-    <div class="grid3">
+    <div class="sec-head"><span class="sec-num">08</span><h2>已拍板的生命周期与权限铁律（2026-12-30 确认）</h2></div>
+    <div class="grid2">
       <div class="q-card">
-        <h4>① 路由关闭时，右上角角标也一起隐藏？</h4>
-        <p>角标常显是“提醒 Pilot 当前模式”。当总开关 OFF、Pilot 已经不管遥控器时，我建议角标和光标一起隐藏，屏幕完全回到原生无图标状态。</p>
-        <div class="q-def">原型默认：OFF → 角标 + 光标全隐藏</div>
+        <h4>铁律 ① Root 由用户主动授权进 KernelSU</h4>
+        <p>你在 KernelSU 管理器给 <code>com.y700.pilot</code> 开超级用户权限（首次授权后彻底关一次 App 再重开，让挂载命名空间带上 <code>su</code>）。App 所有拉起/停守护操作都在后台线程用 <code>su 0 -c</code> 执行并带超时，绝不在 UI 主线程死等。</p>
+        <div class="q-def">权限结论：授权后 App 拉起 root 守护完全够权限</div>
       </div>
       <div class="q-card">
-        <h4>② 总开关 OFF = 松手待命，而不是杀进程？</h4>
-        <p>这样路由 OFF 时守护进程还在，但遥控器完全原生；再打开只要 0.5s。若想连进程一起退掉，在维护页单独给一个「停止守护进程」按钮。</p>
-        <div class="q-def">原型默认：总开关松手待命 + 维护页独立停进程</div>
+        <h4>铁律 ② App 打开自动检测守护，死了就拉起来（限总开关 ON）</h4>
+        <p>App 启动或回前台时检查 pid 存活、心跳新鲜度（&lt;3s）和 APK stamp：总开关开着而守护死了/版本变了 → 自动清残留锁并 root 重拉，约 1.5～2s 验活。最多自动补拉 1～2 次，仍失败如实显示原因，不无限死循环。</p>
+        <div class="q-def">自愈前提：route_enabled = true 且 root 可用</div>
       </div>
       <div class="q-card">
-        <h4>③ 守护重启后目标屏默认回平板（0）？</h4>
-        <p>每次守护新启动或异常恢复时，目标屏重置为平板屏 0，长按 ≡ 再切外屏。避免重启后“角标在外屏但用户以为在控制平板”的错觉。</p>
-        <div class="q-def">原型默认：守护重启后 targetDisplayId = 0</div>
+        <h4>铁律 ③ 关闭总开关 = 切断守护进程</h4>
+        <p>拨 OFF 先把 <code>route_enabled=false</code> 落盘（防止后续误补拉），再停止守护：先给它约 1.5s 优雅收尾（取消定时器、补 UP、关 grab fd），超时则由 App root 强停并清锁。终态是<b>后台没有任何 Pilot 守护进程</b>。</p>
+        <div class="q-def">OFF 终态：守护进程不存在 · 纯原生输入</div>
+      </div>
+      <div class="q-card">
+        <h4>铁律 ④ App 自己关闭，不绑守护的生命周期</h4>
+        <p>只要总开关没关，你随手划掉 App、关闭 App 窗口（甚至 <code>am force-stop</code> 杀 App 自己的进程），uid=0 的守护进程都照常活着继续接管遥控。下次打开 App 只做状态对齐与必要自检，绝不无谓重启守护。</p>
+        <div class="q-def">解耦关系：守护生命周期跟「总开关」走，不跟 App 窗口走</div>
       </div>
     </div>
   </section>
 
-  <footer>y700-pilot · 架构原型 v0.1 · 文件位置：ui/architecture.html · 对应文档：docs/architecture-v0.1.md · 2026-12-30</footer>
+  <footer>y700-pilot · 架构原型 v0.2 · 文件位置：ui/architecture.html · 对应文档：docs/architecture-v0.1.md · 2026-12-30</footer>
 </div>
 </body>
 </html>

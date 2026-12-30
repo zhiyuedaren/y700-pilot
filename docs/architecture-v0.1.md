@@ -39,7 +39,7 @@
   2. **`KeyRouter`（路由状态机）**：处理长短按计时（`≡` 520ms、`‹` 600ms、房子短按/预留长按），维护 `targetDisplayId`，决定每个内核键走“原生定向透传 / 鼠标引擎 / 本地消费 / 全局透传”。
   3. **`PointerEngine`（精简复用）**：光标插值移动、加速步进、滚轮、横滑分段、拖动锁、触点安全 `UP` 复位、`modes/<pkg>` 模式判定。删除所有与自家 `DeskView`/`MainActivity`/`monitor_full`/`ModeController` 相关的耦合分支。
   4. **`OverlayLayers`（角标与光标图层）**：`SurfaceControl` 纯几何绘制 + `TRUSTED_OVERLAY`（光标）+ SF `linkToDeath` 隔离 + 8s 熔断 + 惰性事务。
-  5. **`ConfigWatcher`（配置热加载）**：每 500ms 检查配置文件 `mtime` 与 per-app 覆盖目录变更，原子读取最新快照应用到内存；发现 `route_enabled=false` 立即优雅释放 grab（关闭所有 grab fd）进入待命态，重新开启时重新扫描 grab，无需重启进程。
+  5. **`ConfigWatcher`（配置热加载）**：每 500ms 检查配置文件 `mtime` 与 per-app 覆盖目录变更，原子读取最新快照应用到内存（透明度、快捷键等热加载）。总开关 OFF 由 App 直接走停止守护进程流程，守护不进入 OFF 待命态。
   6. **`LifecycleLock`（单实例锁）**：`mkdir` 原子锁 + pid 文件（核对 `/proc/<pid>/cmdline`）+ stamp（APK mtime）。锁目录消失时主循环 1.5s 内自检并优雅退出（便于脚本安全停守护）。
 
 ## 4. 目标屏（操控权）模型——不需要感知投屏也能准确工作
@@ -94,7 +94,7 @@
 
 | 键 | 默认值（草案） | 说明 |
 | --- | --- | --- |
-| `route_enabled` | `true` | 总开关。`false` 时守护关闭所有 grab fd（释放内核独占）、复位触点与定时器、隐藏角标与光标，进程保留待命低频读配置；切回 `true` 重新扫描 grab |
+| `route_enabled` | `true`（持久化用户总闸意图） | 由 App 写。`true` = App 打开时应保证守护在跑（死了自动拉起）；`false` = App 拨关时已把守护进程彻底切断，守护不在后台待命。守护启动时读取初始配置，运行期无需靠它自杀 | 
 | `target_policy` | `manual` | `manual` / `follow_touch` |
 | `pointer_default_mode` | `auto`（用户已拍板 A） | `auto`（Leanback TV 原生、普通 App 鼠标）/ `all_native` / `all_pointer` |
 | `pointer_extra_native_pkgs` | `""` | 用户额外指定的强制原生包名（逗号分隔）。代码内建强制原生：`com.zui.launcher`、`com.zui.desktoplauncher`、`com.android.systemui`（前缀）、`com.y700.pilot`（自家设置页默认原生 D-pad 导航） |
@@ -119,26 +119,27 @@
 ### 6.3 守护 → App 运行状态回执：`files/daemon_status.properties`
 - 方向严格单向：**`config.properties` 只能由 App 写、守护读；`daemon_status.properties` 只能由守护写、App 读**。App 看守护真实状态不靠“猜”，也不靠 SharedPreferences。
 - 守护在状态变化时立即写、平稳期每 1s 刷新一次 `heartbeat_ms`（原子 tmp+rename 写入 App `files/` 目录）。
-- 字段（草案）：`pid`、`stamp`（APK `sourceDir.lastModified()`）、`heartbeat_ms`、`grab_state`（`GRABBED` / `STANDBY_OFF` / `REMOTE_DISCONNECTED` / `GRAB_FAILED`）、`grab_node`（如 `/dev/input/event10`）、`route_enabled_applied`（守护实际生效的总开关值）、`target_display_id`、`target_pkg`、`pointer_mode`（`native` / `pointer`）、`last_error`。
+- 字段（草案）：`pid`、`stamp`（APK `sourceDir.lastModified()`）、`heartbeat_ms`、`grab_state`（`GRABBED` / `REMOTE_DISCONNECTED` / `GRAB_FAILED`）、`grab_node`（如 `/dev/input/event10`）、`target_display_id`、`target_pkg`、`pointer_mode`（`native` / `pointer`）、`last_error`。
 - App 判定守护健康：读 `daemon_status.properties` 看 `heartbeat_ms` 距当前 < 3s 且 `stamp` 等于当前 APK mtime；不依赖 App 有 root 去读 `/proc`。
 
-## 7. 守护生命周期与开关层级
+## 7. 守护生命周期与开关层级（2026-12-30 用户最终拍板）
 
-### 7.1 先分清三层状态（架构原型核心概念）
-1. **守护进程是否存在**（`PilotDaemon` 进程活着 / 已退出）：由 App 用 root `app_process` 拉起或停止，独立于 App UI 存活。
-2. **遥控器路由是否开启**（`route_enabled=true/false`）：在守护进程内生效。开启 = 持有 `EVIOCGRAB` 并路由按键/鼠标/画角标；关闭 = 释放全部 grab fd、清理输入状态、隐藏角标光标，守护进程低功耗待命。
-3. **当前输入模式**（`native` 原生 / `pointer` 鼠标）：仅在 `route_enabled=true` 时有意义，按目标屏前台包判定（`auto` 默认 + `modes/<pkg>` 覆盖 + 长按 `‹` 切换），右上角常显角标用两种图形区分。
+### 7.1 核心原则：守护生命周期跟「总开关」走，不跟 App 窗口走
+1. **Root 前提（用户负责）**：用户在 KernelSU 管理器给 `com.y700.pilot` 开超级用户授权；首次授权后彻底关闭并重新打开一次 App，使挂载命名空间包含 `/system/bin/su`。App 所有拉起/停止守护操作均通过后台线程执行 `su 0 -c ...`（带超时），不在主线程阻塞。
+2. **App 打开自动检测，死了就拉起（限总开关 ON）**：App `onCreate`/`onResume` 检查守护 pid 存活、心跳新鲜度（<3s）与 APK `stamp`。当 `route_enabled=true` 而守护未存活/版本不符时：先核对 cmdline 清残留锁/pid，再以 `su 0 -c` + `setsid nohup app_process` 拉起，等 1.5~2s 通过状态文件心跳与 `grab_state` 验活。最多自动补拉 1~2 次，仍失败在 App 明确展示原因与错误日志，**绝不无限重试**。
+3. **关闭总开关 = 切断守护进程**：用户把 `route_enabled` 拨为 `false` 时：
+   - App 先原子写 `config.properties` 持久化 `route_enabled=false`（记下用户关意图，防止后续 App 打开误补拉）。
+   - App 触发守护优雅退出（移除锁目录/停止标记，守护 1.5s 内自检到），守护退出前取消全部长短按定时器、给未抬起触点与已注入未 UP 的原生键补 `UP`、关闭 grab fd、释放本地图层句柄。
+   - 若 ~2s 内仍未退出，App 用 root `kill`（先核对 `/proc/<pid>/cmdline` 含 `PilotDaemon`），随后确认进程消失并清掉 `.y700_pilot.lock` / `.pid` / `.stamp` 残留。
+   - **OFF 终态：守护进程不存在、0 grab、0 图层**，系统 100% 原生。
+4. **App 自己关闭不影响守护**：只要 `route_enabled=true`，用户关闭 App 窗口、划掉任务卡甚至 `am force-stop com.y700.pilot`，都杀不掉 uid=0 且未注册在 App ProcessRecord 下的守护进程；守护继续 grab、路由与画角标。下次打开 App 只同步真实状态，stamp 一致且健康时**不重启守护**。
+5. **守护意外死亡而 App 没打开**：内核在进程死亡关闭 evdev fd 时立即释放 grab，SurfaceFlinger 自动回收角标/光标图层 → 遥控器当下即恢复原生安全可用；等用户下次打开 App 时由第 2 条自动补拉恢复。（v0.1 默认不额外装常驻看门狗 shell；如后续用户要求“不开 App 也自动秒复活”，再作为可选 `service.d` 看门狗单独开启。）
+6. **开机自启（可选，默认关）**：若用户开启「开机自动运行守护」，App 用 root 写 `/data/adb/service.d/y700-pilot.sh` 在开机时按 `route_enabled` 配置拉起守护（落地前确认新系统 KernelSU `service.d` 执行机制）。
 
-### 7.2 为什么“路由关”与“停止守护进程”要分开
-- **路由开关 OFF（推荐默认动作）**：守护进程**保留待命但不持有任何 grab fd**——遥控器 100% 走原生输入链路，屏幕上无角标无光标（完全无 Pilot 痕迹）；再次拨回 ON 时 0.5s 内重新 grab，不用重新走 root 拉进程。
-- **停止守护进程（维护操作，放在维护页）**：杀掉 `PilotDaemon` 进程并清锁。用于升级 APK 换版本、用户想彻底让守护从内存消失，或排查守护异常。重启守护需 App 有 root 权限重新执行 `app_process` 拉起。
-
-### 7.3 拉起、升级、自启与异常保护
-- **启动入口**：App 启动/回前台时若 `route_enabled=true` 或守护应运行，检查 `daemon_status.properties` 心跳与 `stamp`；缺失或过期则按 `HomeKeyMonitor` 已验证模板 `setsid nohup app_process` 拉起。
-- **开机自启（可选开关，默认关）**：Pilot 不是 HOME，重启后系统不会拉起 App。用户开启后 App 用 root 写 `/data/adb/service.d/y700-pilot.sh`（落地前确认新系统 KernelSU 的 `service.d` 目录存在且执行）拉起守护；关闭开关时删脚本并优雅停止守护。
-- **升级自更新**：APK 更新后 `sourceDir.lastModified()` 改变 → App 发现 stamp 不一致 → 先优雅停旧守护并确认退出、锁释放 → 再拉起新守护。绝不在 `force-stop` 后延迟按 pidfile 盲杀。
-- **Root 未授权时的体验**：App 明确显示“未获得 Root 授权，守护无法启动”，提示去 KernelSU 管理器给 `com.y700.pilot` 开超级用户开关后回 App 重试。
-
+### 7.2 三个概念的映射（简化后）
+- **总开关 ON** ⇔ 守护进程应存在且在路由接管 + 画角标；App 负责在打开时保证这一点成立。
+- **总开关 OFF** ⇔ 守护进程不存在、无 grab、无图层；App 负责在关闭总开关时把进程彻底停干净。
+- **模式 `native` / `pointer`**：只在总开关 ON 时有意义，决定接管后按键怎么翻译；角标在目标屏右上角常显对应图标。
 ## 8. 视觉与 UI 基调（留给 UI 设计阶段细化）
 - 沿用用户此前拍板的白蓝审美：浅色 `#2B6BFF` 主色白蓝清透，深色午夜海军蓝 `#5EA2FF`；原生图标保持白线遥控器，鼠标态沿用“白实心小遥控（-12°）+ 白箭头蓝描边叠放”组合图标（已有实拍认可基础）。
 - 右上角角标在 `route_enabled=true` 时常显在 `targetDisplayId` 右上角；透明度通过 `Transaction.setAlpha` 调节，不频繁重绘位图；缩放或样式改变时才重绘缓存位图。
@@ -151,7 +152,5 @@
 4. **本期仅做小米遥控器**，手柄完全不考虑（不监听、不拦截、不模拟、不做手柄 UI 提示）。
 5. **平板已由用户刷成全新系统**：旧项目包、守护、系统禁用项均已清空，不做旧基线清理或检查；M0 无需碰旧配置。
 
-## 10. 架构原型评审点（随 `ui/architecture.html` 提交用户确认）
-1. 路由总开关 `route_enabled` 关闭时，右上角角标与光标**一并隐藏**（屏幕完全干净、等同原生未装 Pilot），重新开启后再按当前模式显示——是否符合你的设想？
-2. 路由总开关 OFF 默认采用**守护进程保留待命（释放 grab）**，而不是立刻杀掉进程；“彻底停止守护进程”作为维护页独立按钮——是否符合你的设想？
-3. 守护进程重启后 `targetDisplayId` 默认回到**平板屏 `0`**（不记住上次目标屏，保证每次重启后行为可预期），长按 `≡` 再切外屏——是否符合你的设想？
+## 10. 生命周期补充确认（2026-12-30 用户拍板）
+上方 §7 已按用户给出的 4 条规则定稿：① 用户给 App KernelSU root；② App 打开自动检测守护死了就拉起（限总开关 ON）；③ 关闭总开关同时切断守护进程（不再保留 OFF 待命进程）；④ App 自身关闭不绑守护生命周期（总开关没关守护就活着）。右上角角标在守护存活且路由 ON 时常显于目标屏，OFF 随守护退出全部消失。

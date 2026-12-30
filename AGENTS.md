@@ -85,15 +85,18 @@
 - 后台常驻循环/守护必须 `setsid ... </dev/null >/dev/null 2>&1 &` 脱离会话。
 - 互斥用**原子 `mkdir` 锁目录**，不要依赖 toybox `flock` 参数兼容性。
 
-## 5. 守护生命周期与装机安全纪律
+## 5. 守护生命周期与装机安全纪律（2026-12-30 用户拍板口径）
 
-1. **守护不依赖 App 存活**：Pilot 不是 HOME，`am force-stop com.y700.pilot` 或滑掉最近任务后，系统不会像对桌面那样自动重启 App。守护必须由 `setsid nohup` 独立常驻（uid=0），App 关闭/被杀不影响路由；App 重新打开时若「守护启用」开着则负责自检并补拉守护。
-2. **原子锁与 stale 清理**：锁目录 `/data/local/tmp/.y700_pilot.lock`（位于 `/data`，重启不会自动清空）。启动时发现锁已存在，必须读 pid 并核对 `/proc/<pid>/cmdline` 确实含 `PilotDaemon` 且进程存活才认定冲突；死 pid 残留锁可安全清理后重建。
-3. **装机 / 更新防自杀竞态（吸取旧项目两次“守护神秘消失”教训）**：
-   - **绝不在 `am force-stop` 之后 sleep 再按 pidfile `kill` 守护**（那可能杀掉刚被补拉的新守护）。
-   - 正确顺序：① 先停旧守护并确认进程退出、锁释放；② 再 `adb install -r`（若 force-stop App 放在同一步更早处完成，此后绝不再按 pidfile 杀进程）；③ 再写无障碍等配置（本项目 v0.1 默认不依赖无障碍服务；若后续引入才按「install/force-stop 之后再写 enabled_accessibility_services」纪律执行）；④ 拉起守护并等 ≥2s 验证进程、锁、grab 日志三项齐全。
-   - 守护记录 APK `sourceDir.lastModified()` 到 stamp 文件，App 每次启动校验 stamp 与 pid 存活，APK 升级后先停旧再起新。
-4. **卸载/退出兜底**：App 设置「关闭路由」或停止守护时，走优雅退出（释放所有 grab fd、取消定时器、给未抬起触点补 `UP`、本地释放 Surface、删锁退出），进程意外死亡则由内核关闭 fd 自动释放 grab，SF 自动回收图层。
+**核心：守护生命周期只跟「总开关 route_enabled」走，不跟 App 窗口生命周期走。**
+
+1. **Root 前提**：用户在 KernelSU 管理器给 `com.y700.pilot` 开超级用户授权（首次授权后需彻底关一次 App 再重开，使其挂载命名空间出现 `/system/bin/su`）。App 拉起/停守护一律在后台线程执行 `su 0 -c ...` 并带超时，禁止在主线程同步等 `su`。
+2. **App 打开自检补拉（仅当 `route_enabled=true`）**：App 启动/回前台检查守护 pid、心跳（`daemon_status.properties` <3s）与 APK stamp。总开关开着而守护死了或版本不对 → 核对 `/proc/<pid>/cmdline` 后清残留锁 → `setsid nohup app_process` 重拉 → 1.5~2s 后验活。最多自动补拉 1~2 次，失败显示原因，禁止无限重试。
+3. **关闭总开关 = 切断守护进程（不留待命进程）**：先原子写 `route_enabled=false` 防误补拉 → 优雅停守护（守护退出前取消长短按定时器、给未抬起触点与已注入未 UP 键补 UP、关 grab fd）→ ~2s 未退则 App 用 root 核对 cmdline 后强杀 → 确认进程消失并清 `.y700_pilot.lock`/pid/stamp。终态必须是 0 个 PilotDaemon 进程、0 grab、0 图层。
+4. **App 关闭不杀守护**：`route_enabled=true` 时，关闭 App 窗口、划掉任务卡或 `am force-stop com.y700.pilot` 均不应影响 uid=0 守护进程；App 再次打开时若守护健康且 stamp 一致，只同步状态，不重启守护。
+5. **守护意外死亡而 App 没打开**：内核自动释放 grab、SF 自动回收图层（天然安全兜底），等下次 App 打开自动补拉。v0.1 不默认装常驻看门狗。
+6. **装机 / 更新防自杀竞态**：
+   - 正确顺序：① `adb install -r` **之前**先优雅停旧守护并确认 pid 退出、锁释放（若用 `am force-stop` 停 App，绝不在 force-stop 之后 sleep 再按 pidfile 盲杀守护，以免误杀刚补拉的新守护）；② 再安装；③ 之后启动 App 或直接拉起新守护 → 等 1.5~2s 后验证新 pid、锁目录、stamp 与 `GRABBED` 日志四项齐全。
+   - 原子 mkdir 锁目录 `/data/local/tmp/.y700_pilot.lock` 在 `/data` 上重启不清空：启动时发现锁已存在，必须核对 pid 存活且 cmdline 匹配才视为冲突，死 pid 残留锁安全清理。
 
 ## 6. 测试、进度与 Git 纪律
 
