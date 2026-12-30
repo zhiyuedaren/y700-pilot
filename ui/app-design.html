@@ -57,6 +57,8 @@
   .root-pill{display:flex;align-items:center;gap:7px;padding:7px 14px;border-radius:999px;font-size:13px;font-weight:700}
   .root-pill.ok{background:#ECFDF5;color:#047857;border:1px solid #BBF7D0}
   .root-pill.no{background:#FFF7ED;color:#C2410C;border:1px solid #FED7AA}
+  .root-pill.ext-on{background:#EEF4FF;color:#1D4ED8;border:1px solid #C9DAFF}
+  .root-pill.ext-off{background:#F1F5F9;color:#64748B;border:1px solid #E2E8F0}
   .root-pill .rd{width:8px;height:8px;border-radius:50%}
 
   /* Main grid */
@@ -200,7 +202,7 @@
   <!-- 01 三种状态 -->
   <section>
     <div class="sec-head"><span class="sec-num">01</span><h2>主界面高保真稿（横屏平板 16:10，三种状态）</h2></div>
-    <p class="sec-desc">单页无底部 Tab，一屏看完所有第一版功能。三张卡片/滑杆里的开关与透明度滑杆可直接拖动体验。竖屏或窗口变窄时布局自动收为单列。</p>
+    <p class="sec-desc">单页无底部 Tab，一屏看完所有第一版功能。三张卡片/滑杆里的开关与透明度滑杆可直接拖动体验。竖屏或窗口变窄时布局自动收为单列。右上角「外屏已连接 / 未接外屏」为只读硬件状态显示（普通权限读 DisplayManager 非内置屏并监听插拔回调，不改任何投屏设置，与总开关无关）。</p>
     <div id="static-shots"></div>
   </section>
 
@@ -321,12 +323,12 @@ const SHOTS = [
     desc:'外设输入正按当前目标屏与模式分发，图标常显在当前目标屏右上角。',
     badge:['ok','● 守护存活'], m1:'运行中', m1sub:'PID 12834', m1cls:'blue', m2:'平板屏', m2sub:'内置', m3:'原生遥控', m3sub:'自动',
     note:'总开关保持开启期间，退出或划掉本 App，守护仍持续运行。', actionText:'重启守护', actionDis:false,
-    alert:'', op:90
+    alert:'', op:90, extOn:true
   },
   {
     key:'s2', badgeCls:'dot s', headTitle:'状态二 · 总开关关闭，守护已停止',
     headMeta:'纯原生态：守护进程完全退出，后台无残留',
-    rootOk:true, heroCls:'off', stateText:'已关闭', swOn:false,
+    extOn:false, rootOk:true, heroCls:'off', stateText:'已关闭', swOn:false,
     desc:'守护进程已退出，所有外设输入走系统原生通道，与未安装时一致。',
     badge:['off','● 未运行'], m1:'已退出', m1sub:'', m1cls:'muted', m2:'—', m2sub:'', m2cls:'muted', m3:'—', m3sub:'', m3cls:'muted',
     note:'守护进程退出后无后台守护与角标占用；拨回总开关即可重新拉起。', actionText:'重启守护', actionDis:true,
@@ -340,7 +342,7 @@ const SHOTS = [
     badge:['err','▲ 守护未存活'], m1:'未运行', m1sub:'', m1cls:'muted', m2:'—', m2sub:'', m2cls:'muted', m3:'—', m3sub:'', m3cls:'muted',
     note:'获取 Root 权限后点击下方按钮即可重新拉起，无需重装应用。', actionText:'重新拉起', actionDis:false,
     alert:'<div class="alert-line"><span>原因：未检测到 Root 权限（或 KernelSU 未授权给 Pilot）。请在 KernelSU 中授予超级用户权限后，彻底关闭并重开本应用。</span></div>',
-    op:90
+    op:90, extOn:true
   }
 ];
 
@@ -356,7 +358,10 @@ function renderShots(){
           + '<span style="font-size:11px">100%</span></span></div>'
         + '<div class="appbar">'
           + '<div class="brand"><div class="app-logo">'+ICONS.logo+'</div><div><div class="brand-name">Pilot</div><div class="brand-sub">外设跨屏控制</div></div></div>'
+          + '<div style="display:flex;align-items:center;gap:10px">'
+          + (s.extOn ? '<div class="root-pill ext-on"><span class="rd" style="background:#2B6BFF"></span>外屏已连接</div>' : '<div class="root-pill ext-off"><span class="rd" style="background:#94A3B8"></span>未接外屏</div>')
           + (s.rootOk ? '<div class="root-pill ok"><span class="rd" style="background:#10B981"></span>Root 已授权</div>' : '<div class="root-pill no"><span class="rd" style="background:#F97316"></span>Root 未授权</div>')
+          + '</div>'
         + '</div>'
         + '<div class="ui-grid">'
           + '<div class="col-stack">'
