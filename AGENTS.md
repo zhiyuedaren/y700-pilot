@@ -5,9 +5,8 @@
 
 ## 0. 新窗口从这里开始（2026-12-30 交接状态）
 
-**当前进度**：架构原型 `ui/architecture.html`（外设口径四块精简版）、守护生命周期四铁律、App UI 设计稿 `ui/app-design.html`（§01 横屏 16:10 三态 + §02 竖屏 10:16 三态）均**已经用户评审确认定稿**。仓库当前**尚未编写任何业务 Java 代码**，下一步正式进入编码阶段。
-
-**推荐编码推进顺序（逐阶段编译验证，再真机分步验收）**：
+**当前进度（2026-12-30 更新）**：架构原型 `ui/architecture.html`、App UI 设计稿 `ui/app-design.html` 已定稿；**M1（工程骨架/最小守护，commit `4174176`）、M2（模拟鼠标+角标，commit `5d8eeb1`）、M3（第一版极简 App UI：`MainActivity` + `Widgets` 横竖屏双布局）均已完成本地编码与 `build.bat` 编译静态自检，尚未真机安装/联调**。下一步：先向用户确认平板当前 adb 连接方式、设备号与遥控器配对状态，按 M1→M2→M3 顺序真机分步验收（首次 KernelSU 授权后需彻底关一次 App 重开）。
+- 推荐编码推进顺序（已完成，记录如下）：
 1. **M1 工程骨架与最小守护（本地可编译先行）**：
    - 先实现无 Gradle 的 `build.bat`（JDK17 `D:\dev\tools\jdk17` + SDK `D:\dev\tools\android-sdk` build-tools `35.0.0`：javac + aapt2 + d8 + apksigner），产出 `out/y700-pilot.apk`。
    - `app/AndroidManifest.xml` 只声明普通 `MAIN`/`LAUNCHER` 入口与必要普通权限（**绝不声明 HOME / SECONDARY_HOME**），自绘启动图标（蓝底小遥控+箭头，Path/矢量生成）。

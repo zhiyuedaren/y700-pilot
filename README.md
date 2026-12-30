@@ -52,7 +52,8 @@ Y700（联想 ZUI，平板 + 外接显示器）专用的**纯输入路由与遥�
 ## 3. 当前状态
 
 - **UI 设计稿**：`ui/app-design.html`（在线预览：https://4mtkyj3s5fqg5.doubao.link/app/app_17mya2hb81u ，`app_id=app_17mya2hb81u`，更新用 `lark-cli html +publish --file-path ./app-design.html --app-id app_17mya2hb81u`）。第一版范围：大开关、守护存活、角标透明度 +「更多配置」预留区；遥控器按键固定不做自定义界面。
-- **2026-12-30**：仓库初始化完成；用户拍板默认规则与「外设含遥控器与手柄、第一版优先实现并稳定遥控器（手柄后续接入）、全新刷机环境」边界。架构原型浏览页：`ui/architecture.html`（App ↔ 守护协作与路由开/关动作），**架构与 UI 设计稿均已定稿，进入 M1 编码交接阶段（截至交接提交尚未编写业务 Java 代码）**。
+- **2026-12-30**：仓库初始化完成；用户拍板默认规则与「外设含遥控器与手柄、第一版优先实现并稳定遥控器（手柄后续接入）、全新刷机环境」边界。架构原型浏览页：`ui/architecture.html`（App ↔ 守护协作与路由开/关动作），**架构与 UI 设计稿均已定稿**。
+- **2026-12-30 编码进展**：M1 工程骨架与最小守护（commit `4174176`）、M2 模拟鼠标与右上角角标（commit `5d8eeb1`）、M3 第一版极简 App UI（`MainActivity` + `Widgets`，横竖屏双布局，按 `ui/app-design.html` 实现）均已在本地 `build.bat` 编译通过并完成静态自检；**尚未真机安装与联调**（首次装机前需确认 adb 连接方式/设备号、遥控器是否已配对、KernelSU 授权）。
 - 架构原型在线浏览页（app_id `app_17my8zcyqe6`）：https://4mtkyj3s5fqg5.doubao.link/app/app_17my8zcyqe6
 - 下一步：用户审阅架构原型确认配合逻辑 → 进入交互与 UI 设计评审 → 编码。
 

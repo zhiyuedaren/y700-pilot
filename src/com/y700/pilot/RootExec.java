@@ -125,6 +125,12 @@ final class RootExec {
         return out;
     }
 
+    /** 用户主动重试（重新拉起 / 重新检测 Root）时清空探测缓存，重新尝试 su 形式。 */
+    static synchronized void resetProbe() {
+        sPrefix = null;
+        sUnavailableReason = null;
+    }
+
     /** 简单检查当前进程能否以 root 执行（后台线程调用）。 */
     static boolean isRootAvailable() {
         Result r = run("id -u", 2500);
