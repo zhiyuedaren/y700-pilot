@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 白线小遥控器（圆角矩形机身 + OK 环 + 菜单横杠） -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4"
+        android:strokeLineJoin="round"
+        android:pathData="M46,24h8a8,8 0 0,1 8,8v30a8,8 0 0,1 -8,8h-8a8,8 0 0,1 -8,-8v-30a8,8 0 0,1 8,-8z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.6"
+        android:pathData="M50,36.5a5.5,5.5 0 1,1 0,11a5.5,5.5 0 1,1 0,-11z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M50,39.5a2.5,2.5 0 1,1 0,5a2.5,2.5 0 1,1 0,-5z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M44.5,58h11v3.2h-11z" />
+    <!-- 右前白色鼠标箭头，蓝描边与遥控器分层 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#2B6BFF"
+        android:strokeWidth="4"
+        android:strokeLineJoin="round"
+        android:pathData="M57,51 L57,76 L63.5,69.5 L68,80 L73.5,77.5 L69,67 L78,67 Z" />
+</vector>

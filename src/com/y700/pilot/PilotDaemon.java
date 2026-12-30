@@ -1,0 +1,960 @@
+package com.y700.pilot;
+
+import android.content.Context;
+import android.hardware.display.DisplayManager;
+import android.os.SystemClock;
+import android.system.Os;
+import android.system.OsConstants;
+import android.view.Display;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileDescriptor;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * PilotDaemon：root app_process 常驻守护（与 App 打进同一个 classes.dex，独立进程运行）。
+ *
+ * 职责（严格边界）：
+ *  1) 扫描 /dev/input/event* 并按设备名匹配小米蓝牙遥控器，EVIOCGRAB 独占（失败立即关闭 fd 退出该节点，绝不只读旁路）；
+ *  2) 物理键经 KeyMap 映射为逻辑按键，交给 KeyRouter 做长短按状态机；
+ *  3) 方向/OK/返回/≡ 定向 setDisplayId 注入目标屏；长按 ≡ 切目标屏（无外屏自动回 0）；
+ *     房子短按回目标屏主页；房子长按对目标屏前台 App 注入官方 Win+↑ / Win+↓ 切全屏↔非全屏；
+ *     音量/静音/电源全局原样透传；语音键本地消费留空；
+ *  4) 配置热加载（config.properties）、状态心跳回执（daemon_status.properties）、单实例 mkdir 锁。
+ *
+ * M2 起在本进程内接入 PointerEngine 与 SurfaceControl 角标图层。
+ */
+public class PilotDaemon {
+    private static final int EV_SYN = 0;
+    private static final int EV_KEY = 1;
+    private static final int EVIOCGRAB = 0x40044590;
+
+    private static final int KEYCODE_META_LEFT = 117;
+    private static final int IGNORED_TASK_TYPE_VIRTUAL = 5;
+
+    private static final Pattern DISP_HDR_RE = Pattern.compile("^Display #(\\d+)");
+    private static final Pattern TOP_PKG_RE = Pattern.compile(
+            "topResumedActivity=ActivityRecord\\{[^\\s]+\\s+u\\d+\\s+([a-zA-Z0-9_.]+)/");
+
+    // ==================== 进程级共享状态 ====================
+    private static volatile boolean running = false;
+    private static final AtomicBoolean cleanupDone = new AtomicBoolean(false);
+    private static volatile String stamp = "";
+    private static volatile PilotConfig config = PilotConfig.defaults();
+    private static volatile String lastError = "";
+
+    private static volatile int targetDisplayId = 0;
+    private static volatile int extDisplayId = -1;
+    private static volatile String grabState = DaemonStatus.REMOTE_DISCONNECTED;
+    private static volatile String grabNode = "";
+
+    private static final Set<String> activeNodes = ConcurrentHashMap.newKeySet();
+    private static final Map<String, FileDescriptor> grabFds = new ConcurrentHashMap<>();
+    private static final Object GRAB_LOCK = new Object();
+    private static boolean grabFailureFlag = false;
+    private static boolean grabAbortedByStop = false;
+
+    private static final Map<Integer, String> topPkgs = new ConcurrentHashMap<>();
+    private static volatile boolean remoteActive = false; // M2 光标/角标“遥控活跃”状态
+
+    private static ScheduledExecutorService scheduler;
+    private static ScheduledExecutorService actionExecutor;
+    private static KeyRouter router;
+
+    // Android 隐藏 API 反射句柄
+    private static Context sysCtx;
+    private static boolean sysCtxErrLogged = false;
+    private static Object inputManager;
+    private static Method injectMethod;
+    private static Method setDisplayMethod;
+    private static Object dgmInstance;
+    private static Method getDisplayInfoMethod;
+    private static Object sysCtxActivityThread;
+    private static int sVirtualFlag = Integer.MIN_VALUE;
+
+    private static volatile long lastSwitchMs = 0L;
+    private static volatile long lastFullscreenToggleMs = 0L;
+    private static volatile long lastVoiceLogMs = 0L;
+    private static volatile long lastInjectErrLogMs = 0L;
+    private static volatile int cachedAndroidDeviceId = -2;
+    private static volatile int lastDevCheckMs = 0;
+    private static final Object STATUS_LOCK = new Object();
+    private static volatile boolean statusDirty = true;
+    private static volatile long lastStatusWriteMs = 0L;
+    private static long lastCfgMtime = Long.MIN_VALUE;
+    private static long lastCfgLen = Long.MIN_VALUE;
+
+    // ==================== 入口 ====================
+    public static void main(String[] args) {
+        if (!acquireLock()) {
+            System.out.println("PilotDaemon already running (pid alive, cmdline PilotDaemon), exit.");
+            return;
+        }
+        stamp = (args != null && args.length > 0 && args[0] != null) ? args[0] : "";
+        try {
+            AtomicFiles.writeTextAtomic(PilotPaths.PID_FILE, String.valueOf(android.os.Process.myPid()));
+            AtomicFiles.writeTextAtomic(PilotPaths.STAMP_FILE, stamp);
+        } catch (Throwable ignored) { }
+        running = true;
+        try { android.os.Looper.prepareMainLooper(); } catch (Throwable ignored) { }
+        initReflection();
+        ensureSysCtx();
+        PilotPaths.ensureAppDirs();
+        config = PilotConfig.readFrom(PilotPaths.CONFIG_FILE);
+
+        scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "pilot-sched");
+            t.setDaemon(true);
+            return t;
+        });
+        actionExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "pilot-action");
+            t.setDaemon(true);
+            return t;
+        });
+
+        router = new KeyRouter(KeyMap.defaults(), new DaemonHost());
+
+        System.out.println("PilotDaemon started pid=" + android.os.Process.myPid() + " stamp=" + stamp + " config=" + configSummary());
+
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            try { cleanupOnExit(); } catch (Throwable ignored) { }
+        }, "pilot-shutdown"));
+
+        // 周期任务：配置热加载、外屏枚举/目标屏校验、状态心跳
+        scheduler.scheduleWithFixedDelay(() -> {
+            try {
+                tick();
+            } catch (Throwable t) {
+                log("tick err " + t);
+            }
+        }, 100L, 500L, TimeUnit.MILLISECONDS);
+
+        // 节点扫描器（仅遥控器；每 2s 扫一次，节点掉线由节点线程自行收尾后重扫）
+        Thread scanner = new Thread(() -> {
+            while (running) {
+                try { scanOnce(); } catch (Throwable t) { log("scan err " + t); }
+                sleepQuiet(2000L);
+            }
+        }, "pilot-scan");
+        scanner.setDaemon(true);
+        scanner.start();
+
+        // 前台包轮询线程（每 1s 解析 dumpsys activity activities，每 Display 取第一条 topResumedActivity）
+        Thread fg = new Thread(() -> {
+            while (running) {
+                try { pollForegroundNow(); } catch (Throwable ignored) { }
+                sleepQuiet(1000L);
+            }
+        }, "pilot-fg");
+        fg.setDaemon(true);
+        fg.start();
+
+        // 主循环：锁目录被移除 = 请求优雅退出（App 关闭总开关 / 脚本停止）
+        while (running && PilotPaths.LOCK_DIR.exists()) {
+            sleepQuiet(150L);
+        }
+        System.out.println("PilotDaemon stop requested (lock removed=" + !PilotPaths.LOCK_DIR.exists() + "), exiting");
+        shutdownNow(0);
+    }
+
+    private static boolean acquireLock() {
+        for (int attempt = 0; attempt < 3; attempt++) {
+            if (PilotPaths.LOCK_DIR.mkdir()) return true;
+            int pid = readPidFile();
+            if (pid > 0 && isPilotDaemonProcess(pid)) return false;
+            // 锁内 pid 已死或不是 PilotDaemon：属残留，安全清理后重试
+            try { PilotPaths.PID_FILE.delete(); } catch (Throwable ignored) { }
+            try { PilotPaths.STAMP_FILE.delete(); } catch (Throwable ignored) { }
+            try { PilotPaths.LOCK_DIR.delete(); } catch (Throwable ignored) { }
+        }
+        return PilotPaths.LOCK_DIR.mkdir();
+    }
+
+    private static int readPidFile() {
+        String s = AtomicFiles.readText(PilotPaths.PID_FILE, 64);
+        if (s == null) return -1;
+        try { return Integer.parseInt(s.trim()); } catch (Throwable t) { return -1; }
+    }
+
+    private static boolean isPilotDaemonProcess(int pid) {
+        if (pid <= 0 || !new File("/proc/" + pid).exists()) return false;
+        String cmd = AtomicFiles.readText(new File("/proc/" + pid + "/cmdline"), 4096);
+        return cmd != null && cmd.contains("PilotDaemon");
+    }
+
+    private static String configSummary() {
+        PilotConfig c = config;
+        return "route_enabled=" + c.routeEnabled
+                + ", menu_long=" + c.menuLongAction
+                + ", back_long=" + c.backLongAction
+                + ", house_short=" + c.houseShortAction
+                + ", pointer_default=" + c.pointerDefaultMode
+                + ", badge=" + c.badgeEnabled + "/" + c.badgeOpacity;
+    }
+
+    // ==================== 周期 tick ====================
+    private static void tick() {
+        ensureSysCtx();
+        checkConfig();
+        refreshExternalDisplay();
+        validateTargetDisplay();
+        long now = SystemClock.uptimeMillis();
+        if (statusDirty || now - lastStatusWriteMs >= 1000L) {
+            writeStatusNow();
+        }
+    }
+
+    private static void checkConfig() {
+        File f = PilotPaths.CONFIG_FILE;
+        boolean exists = f.exists();
+        long m = exists ? f.lastModified() : 0L;
+        long len = exists ? f.length() : -1L;
+        if (m == lastCfgMtime && len == lastCfgLen) return;
+        lastCfgMtime = m;
+        lastCfgLen = len;
+        PilotConfig nc = PilotConfig.readFrom(f);
+        config = nc;
+        log("config reloaded: " + configSummary());
+    }
+
+    private static void refreshExternalDisplay() {
+        int ext = findExternalDisplayId();
+        if (ext != extDisplayId) {
+            extDisplayId = ext;
+            log("external display changed: " + ext);
+        }
+    }
+
+    private static void validateTargetDisplay() {
+        int target = targetDisplayId;
+        if (target != 0 && target != extDisplayId) {
+            // 外屏被拔掉 / displayId 变化：先安全复位鼠标子态，再回落主屏 0
+            resetPointerTransient("ext_lost");
+            targetDisplayId = 0;
+            log("target display fallback to 0 (external gone)");
+            requestStatusSoon();
+        }
+    }
+
+    // ==================== 输入设备扫描与独占 ====================
+    private static void scanOnce() {
+        File dir = new File("/dev/input");
+        File[] fs = dir.listFiles();
+        if (fs == null) return;
+        for (File f : fs) {
+            String name = f.getName();
+            if (!name.startsWith("event")) continue;
+            String label = readNodeLabel(name);
+            if (!isRemoteDevice(label)) continue;
+            final String path = f.getAbsolutePath();
+            if (!activeNodes.add(path)) continue;
+            Thread t = new Thread(() -> monitorRemoteNode(path, label), "pilot-node-" + name);
+            t.setDaemon(true);
+            t.start();
+        }
+    }
+
+    private static boolean isRemoteDevice(String label) {
+        if (label == null) return false;
+        String l = label.toLowerCase(Locale.ROOT);
+        return label.contains("遥控") || l.contains("remote");
+    }
+
+    private static String readNodeLabel(String eventName) {
+        try (FileInputStream in = new FileInputStream("/sys/class/input/" + eventName + "/device/name")) {
+            byte[] b = new byte[256];
+            int n = in.read(b);
+            return n <= 0 ? "" : new String(b, 0, n, "UTF-8").trim();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private static void monitorRemoteNode(String path, String label) {
+        FileDescriptor fd = null;
+        boolean grabbed = false;
+        try {
+            fd = Os.open(path, OsConstants.O_RDONLY, 0);
+            int r;
+            try {
+                Method m = Class.forName("android.system.Os")
+                        .getMethod("ioctlInt", FileDescriptor.class, int.class);
+                r = (Integer) m.invoke(null, fd, EVIOCGRAB);
+            } catch (Throwable t) {
+                // grab 失败：关闭 fd 立即退出，绝不降级成只读旁路监听（否则遥控器双触发/吞键）
+                noteGrabFailure(path, "EVIOCGRAB failed: " + rootCause(t));
+                try { Os.close(fd); } catch (Throwable ignored) { }
+                fd = null;
+                return;
+            }
+            if (r != 0) {
+                noteGrabFailure(path, "EVIOCGRAB result=" + r);
+                try { Os.close(fd); } catch (Throwable ignored) { }
+                fd = null;
+                return;
+            }
+            grabbed = true;
+            synchronized (GRAB_LOCK) {
+                grabFds.put(path, fd);
+                grabFailureFlag = false;
+                grabNode = path;
+                grabState = DaemonStatus.GRABBED;
+            }
+            log("EVIOCGRAB ok node=" + path + " label=" + label);
+            requestStatusSoon();
+
+            byte[] b = new byte[24];
+            while (running) {
+                int off = 0;
+                while (off < 24) {
+                    int n = Os.read(fd, b, off, 24 - off);
+                    if (n < 0) throw new IOException("eof");
+                    off += n;
+                }
+                int type = (b[16] & 0xFF) | ((b[17] & 0xFF) << 8);
+                int code = (b[18] & 0xFF) | ((b[19] & 0xFF) << 8);
+                int value = (b[20] & 0xFF) | ((b[21] & 0xFF) << 8)
+                        | ((b[22] & 0xFF) << 16) | (b[23] << 24);
+                if (type == EV_KEY) {
+                    if (value == 1 || value == 2) remoteActive = true;
+                    if (router != null) router.onRawKey(code, value, SystemClock.uptimeMillis());
+                } else if (type == EV_SYN) {
+                    // 忽略同步事件
+                }
+            }
+        } catch (Throwable t) {
+            if (running) log("node detached " + path + " err=" + t);
+        } finally {
+            if (fd != null) {
+                try { Os.close(fd); } catch (Throwable ignored) { }
+            }
+            if (grabbed) {
+                synchronized (GRAB_LOCK) {
+                    grabFds.remove(path);
+                }
+            }
+            activeNodes.remove(path);
+            if (running && router != null) router.resetPressedState();
+            remoteActive = false;
+            refreshGrabStateAfterDetach();
+        }
+    }
+
+    private static void noteGrabFailure(String path, String err) {
+        synchronized (GRAB_LOCK) {
+            grabFailureFlag = true;
+        }
+        lastError = err;
+        System.out.println("PilotDaemon grab failed node=" + path + " " + err);
+        refreshGrabStateAfterDetach();
+    }
+
+    private static void refreshGrabStateAfterDetach() {
+        synchronized (GRAB_LOCK) {
+            if (!grabFds.isEmpty()) {
+                grabState = DaemonStatus.GRABBED;
+                grabNode = grabFds.keySet().iterator().next();
+            } else if (grabFailureFlag) {
+                grabState = DaemonStatus.GRAB_FAILED;
+                grabNode = "";
+            } else {
+                grabState = DaemonStatus.REMOTE_DISCONNECTED;
+                grabNode = "";
+            }
+        }
+        if (running) {
+            requestStatusSoon();
+        }
+    }
+
+    // ==================== 目标屏 ====================
+    static int resolveTargetDisplayId() {
+        int t = targetDisplayId;
+        if (t != 0) {
+            int ext = extDisplayId;
+            if (ext <= 0) ext = findExternalDisplayId();
+            if (ext != t) return 0;
+        }
+        return t;
+    }
+
+    static boolean isDaemonAlive() {
+        return running && PilotPaths.LOCK_DIR.exists();
+    }
+
+    private static void switchTarget() {
+        long now = SystemClock.uptimeMillis();
+        if (now - lastSwitchMs < 800L) return;
+        lastSwitchMs = now;
+        resetPointerTransient("target_switch");
+        int ext = findExternalDisplayId();
+        extDisplayId = ext;
+        int next;
+        if (targetDisplayId == 0) next = (ext > 0 ? ext : 0);
+        else next = 0;
+        targetDisplayId = next;
+        log("switch target -> " + next + " (ext=" + ext + ")");
+        requestStatusSoon();
+    }
+
+    private static int findExternalDisplayId() {
+        try {
+            Context ctx = sysCtx;
+            if (ctx == null) return -1;
+            DisplayManager dm = (DisplayManager) ctx.getSystemService(Context.DISPLAY_SERVICE);
+            if (dm == null) return -1;
+            Display[] ds = dm.getDisplays();
+            if (ds == null) return -1;
+            for (Display d : ds) {
+                if (d == null || d.getDisplayId() == 0) continue;
+                if (isVirtualDisplay(d)) continue;
+                return d.getDisplayId();
+            }
+        } catch (Throwable ignored) { }
+        return -1;
+    }
+
+    private static boolean isVirtualDisplay(Display d) {
+        try {
+            if (sVirtualFlag == Integer.MIN_VALUE) {
+                int v = 0;
+                try {
+                    Field f = Display.class.getField("FLAG_VIRTUAL");
+                    v = f.getInt(null);
+                } catch (Throwable ignored) { }
+                sVirtualFlag = v;
+            }
+            if (sVirtualFlag != 0 && (d.getFlags() & sVirtualFlag) != 0) return true;
+            try {
+                Method gt = Display.class.getMethod("getType");
+                int type = (Integer) gt.invoke(d);
+                return type == IGNORED_TASK_TYPE_VIRTUAL;
+            } catch (Throwable ignored) { }
+        } catch (Throwable ignored) { }
+        return false;
+    }
+
+    private static int getLayerStack(int displayId) {
+        try {
+            Object info = getDisplayInfoMethod.invoke(dgmInstance, displayId);
+            Field f = info.getClass().getField("layerStack");
+            return f.getInt(info);
+        } catch (Throwable t) {
+            return displayId == 0 ? 0 : displayId;
+        }
+    }
+
+    private static int getLogicalWidth(int displayId) {
+        try {
+            Object info = getDisplayInfoMethod.invoke(dgmInstance, displayId);
+            Field f = info.getClass().getField("logicalWidth");
+            return f.getInt(info);
+        } catch (Throwable t) {
+            return displayId == 0 ? 3040 : 2560;
+        }
+    }
+
+    // ==================== 房子键短按：回目标屏主页 ====================
+    private static void homeShort() {
+        if ("NONE".equals(config.houseShortAction)) return;
+        resetPointerTransient("house_short");
+        int target = resolveTargetDisplayId();
+        long now = SystemClock.uptimeMillis();
+        boolean d = injectKeyEvent(target, KeyEvent.KEYCODE_HOME, now, now, KeyEvent.ACTION_DOWN, 0, 0);
+        boolean u = injectKeyEvent(target, KeyEvent.KEYCODE_HOME, now, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, 0, 0);
+        log("home short -> display " + target + " ok=" + d + "/" + u);
+    }
+
+    // ==================== 房子键长按：目标屏前台 App 全屏 <-> 非全屏（§5.1） ====================
+    private static void toggleFullscreenAsync() {
+        long now = SystemClock.uptimeMillis();
+        if (now - lastFullscreenToggleMs < 500L) return;
+        lastFullscreenToggleMs = now;
+        if (actionExecutor == null) return;
+        actionExecutor.execute(() -> {
+            try { doToggleFullscreen(); } catch (Throwable t) { noteError("fullscreen toggle err " + rootCause(t)); }
+        });
+    }
+
+    private static void doToggleFullscreen() {
+        // 鼠标子态先安全复位（防触点残留）
+        resetPointerTransient("house_long");
+        int target = resolveTargetDisplayId();
+        pollForegroundNow();
+        String pkg = topPkgs.get(target);
+        if (pkg == null || pkg.isEmpty()) {
+            log("fullscreen ignore: no foreground pkg on display " + target);
+            return;
+        }
+        if (isIgnoredFullscreenPkg(pkg)) {
+            log("fullscreen ignore: launcher/system pkg=" + pkg + " display=" + target);
+            return;
+        }
+        Object atm = atmService();
+        if (atm == null) {
+            noteError("fullscreen: ActivityTaskManager service unavailable");
+            return;
+        }
+        List<?> matched = findPkgTasks(atm, target, pkg);
+        if (matched.isEmpty()) {
+            log("fullscreen ignore: no task for pkg=" + pkg + " display=" + target);
+            return;
+        }
+        Object task = matched.get(0);
+        int taskId = readIntField(task, "taskId", -1);
+        boolean moved = moveTaskToFront(taskId);
+        log("fullscreen focus pkg=" + pkg + " task=" + taskId + " moved=" + moved + " display=" + target);
+        sleepQuiet(140L);
+
+        Boolean fs = isFullscreenTask(task);
+        int dpad = (fs != null && fs) ? KeyEvent.KEYCODE_DPAD_DOWN : KeyEvent.KEYCODE_DPAD_UP;
+        boolean ok = injectFullscreenShortcut(target, dpad);
+        log("fullscreen toggle pkg=" + pkg + " fullscreenBefore=" + fs + " inject=" + (dpad == KeyEvent.KEYCODE_DPAD_UP ? "Win+UP" : "Win+DOWN") + " ok=" + ok);
+    }
+
+    private static boolean isIgnoredFullscreenPkg(String pkg) {
+        if (pkg == null) return true;
+        return pkg.equals("com.zui.launcher")
+                || pkg.equals("com.zui.desktoplauncher")
+                || pkg.startsWith("com.android.systemui")
+                || pkg.startsWith("com.android.launcher")
+                || pkg.equals(PilotPaths.PKG);
+    }
+
+    private static boolean moveTaskToFront(int taskId) {
+        if (taskId < 0) return false;
+        try {
+            Object am = Class.forName("android.app.ActivityManager")
+                    .getDeclaredMethod("getService").invoke(null);
+            if (am == null) return false;
+            for (Method m : am.getClass().getMethods()) {
+                if (!"moveTaskToFront".equals(m.getName())) continue;
+                Class<?>[] pt = m.getParameterTypes();
+                if (pt.length < 2 || pt[0] != int.class || pt[1] != int.class) continue;
+                Object[] args = new Object[pt.length];
+                args[0] = taskId;
+                args[1] = 0;
+                for (int i = 2; i < pt.length; i++) args[i] = defaultValue(pt[i]);
+                m.invoke(am, args);
+                return true;
+            }
+        } catch (Throwable t) {
+            noteError("moveTaskToFront err " + rootCause(t));
+        }
+        return false;
+    }
+
+    private static Object defaultValue(Class<?> c) {
+        if (c == int.class) return 0;
+        if (c == long.class) return 0L;
+        if (c == boolean.class) return false;
+        if (c == float.class) return 0f;
+        return null;
+    }
+
+    private static Object atmService() {
+        try {
+            Method m = Class.forName("android.app.ActivityTaskManager").getDeclaredMethod("getService");
+            m.setAccessible(true);
+            return m.invoke(null);
+        } catch (Throwable t) {
+            noteError("atm service err " + rootCause(t));
+            return null;
+        }
+    }
+
+    private static List<?> findPkgTasks(Object atm, int displayId, String pkg) {
+        java.util.List<Object> out = new java.util.ArrayList<>();
+        try {
+            for (Method m : atm.getClass().getMethods()) {
+                if (m.getName().equals("getAllRootTaskInfosOnDisplay")
+                        && m.getParameterTypes().length == 1
+                        && m.getParameterTypes()[0] == int.class) {
+                    List<?> list = (List<?>) m.invoke(atm, displayId);
+                    if (list == null) break;
+                    for (Object item : list) {
+                        if (pkg.equals(taskPkg(item))) out.add(item);
+                    }
+                    break;
+                }
+            }
+        } catch (Throwable t) {
+            noteError("findPkgTasks err " + rootCause(t));
+        }
+        return out;
+    }
+
+    private static String taskPkg(Object t) {
+        android.content.ComponentName top = readFieldObj(t, "topActivity", android.content.ComponentName.class);
+        if (top != null) return top.getPackageName();
+        android.content.Intent bi = readFieldObj(t, "baseIntent", android.content.Intent.class);
+        if (bi != null && bi.getComponent() != null) return bi.getComponent().getPackageName();
+        return null;
+    }
+
+    private static Boolean isFullscreenTask(Object t) {
+        try {
+            Object cfg = readFieldObj(t, "configuration", null);
+            if (cfg != null) {
+                Object wc = readFieldObj(cfg, "windowConfiguration", null);
+                Object wm = wc != null ? readFieldObj(wc, "mWindowingMode", null) : null;
+                if (!(wm instanceof Integer) && wc != null) wm = readFieldObj(wc, "windowingMode", null);
+                if (wm instanceof Integer) return ((Integer) wm) == 1;
+            }
+        } catch (Throwable ignored) { }
+        String s = String.valueOf(t);
+        if (s.contains("mWindowingMode=fullscreen")) return Boolean.TRUE;
+        if (s.contains("mWindowingMode=freeform") || s.contains("mWindowingMode=undefined")) return Boolean.FALSE;
+        return null;
+    }
+
+    private static <T> T readFieldObj(Object o, String name, Class<T> type) {
+        try {
+            if (o == null) return null;
+            Field f = findField(o.getClass(), name);
+            if (f == null) return null;
+            f.setAccessible(true);
+            Object v = f.get(o);
+            return type == null || type.isInstance(v) ? (T) v : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static int readIntField(Object o, String name, int def) {
+        Object v = readFieldObj(o, name, null);
+        return v instanceof Integer ? (Integer) v : def;
+    }
+
+    private static Field findField(Class<?> c, String name) {
+        for (Class<?> k = c; k != null; k = k.getSuperclass()) {
+            try { return k.getDeclaredField(name); } catch (NoSuchFieldException ignored) { }
+        }
+        return null;
+    }
+
+    /** 注入联想官方 Win+↑ / Win+↓ 组合键（Meta 117 + DPAD_UP 19 / DPAD_DOWN 20），严格按时序成组发送。 */
+    private static boolean injectFullscreenShortcut(int dispId, int dpadKeyCode) {
+        if (inputManager == null || injectMethod == null || setDisplayMethod == null) return false;
+        try {
+            int devId = findKeyboardDeviceId();
+            long down = SystemClock.uptimeMillis();
+            int meta = KeyEvent.META_META_ON | KeyEvent.META_META_LEFT_ON;
+            sendRawKey(dispId, KEYCODE_META_LEFT, down, down, KeyEvent.ACTION_DOWN, 0, meta, devId);
+            sleepQuiet(40L);
+            sendRawKey(dispId, dpadKeyCode, down, SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN, 0, meta, devId);
+            sleepQuiet(70L);
+            sendRawKey(dispId, dpadKeyCode, down, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, 0, meta, devId);
+            sleepQuiet(40L);
+            sendRawKey(dispId, KEYCODE_META_LEFT, down, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, 0, 0, devId);
+            return true;
+        } catch (Throwable t) {
+            noteError("fullscreen shortcut err " + rootCause(t));
+            return false;
+        }
+    }
+
+    private static boolean sendRawKey(int targetDisp, int keyCode, long downTime, long eventTime,
+                                      int action, int repeat, int metaState, int devId) {
+        try {
+            KeyEvent ev = new KeyEvent(downTime, eventTime, action, keyCode, repeat, metaState,
+                    devId, 0, 0, InputDevice.SOURCE_KEYBOARD);
+            if (targetDisp >= 0 && setDisplayMethod != null) setDisplayMethod.invoke(ev, targetDisp);
+            Object r = injectMethod.invoke(inputManager, ev, 0);
+            return Boolean.TRUE.equals(r);
+        } catch (Throwable t) {
+            noteError("inject key=" + keyCode + " err " + rootCause(t));
+            return false;
+        }
+    }
+
+    // ==================== 按键注入 ====================
+    static boolean injectKeyEvent(int targetDisp, int keyCode, long downTime, long eventTime,
+                                  int action, int repeat, int metaState) {
+        if (inputManager == null || injectMethod == null) return false;
+        try {
+            int devId = findAndroidRemoteDeviceId();
+            KeyEvent ev = new KeyEvent(downTime, eventTime, action, keyCode, repeat, metaState,
+                    devId, 0, 0, InputDevice.SOURCE_KEYBOARD);
+            if (targetDisp >= 0 && setDisplayMethod != null) setDisplayMethod.invoke(ev, targetDisp);
+            Object r = injectMethod.invoke(inputManager, ev, 0);
+            return Boolean.TRUE.equals(r);
+        } catch (Throwable t) {
+            long now = SystemClock.uptimeMillis();
+            if (now - lastInjectErrLogMs > 5000L) {
+                lastInjectErrLogMs = now;
+                noteError("inject key=" + keyCode + " disp=" + targetDisp + " err " + rootCause(t));
+            }
+            return false;
+        }
+    }
+
+    private static int findAndroidRemoteDeviceId() {
+        if (inputManager == null) return -1;
+        int now = (int) (SystemClock.uptimeMillis() % Integer.MAX_VALUE);
+        if (cachedAndroidDeviceId != -2 && Math.abs(now - lastDevCheckMs) < 3000) return cachedAndroidDeviceId;
+        lastDevCheckMs = now;
+        try {
+            Method mIds = inputManager.getClass().getMethod("getInputDeviceIds");
+            Method mGet = inputManager.getClass().getMethod("getInputDevice", int.class);
+            int[] ids = (int[]) mIds.invoke(inputManager);
+            if (ids != null) {
+                for (int id : ids) {
+                    InputDevice d = (InputDevice) mGet.invoke(inputManager, id);
+                    if (d != null && isRemoteDevice(d.getName()) && !d.isVirtual()) {
+                        cachedAndroidDeviceId = id;
+                        return id;
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            log("findRemoteDevId err root=" + rootCause(t));
+        }
+        cachedAndroidDeviceId = -1;
+        return -1;
+    }
+
+    private static int findKeyboardDeviceId() {
+        try {
+            Object im = inputManager;
+            if (im == null) return -1;
+            Method mIds = im.getClass().getMethod("getInputDeviceIds");
+            Method mGet = im.getClass().getMethod("getInputDevice", int.class);
+            int[] ids = (int[]) mIds.invoke(im);
+            int fallback = -1;
+            if (ids != null) {
+                for (int id : ids) {
+                    InputDevice d = (InputDevice) mGet.invoke(im, id);
+                    if (d == null || d.isVirtual()) continue;
+                    if (!d.supportsSource(InputDevice.SOURCE_KEYBOARD)) continue;
+                    if (isRemoteDevice(d.getName())) return id;
+                    if (fallback < 0) fallback = id;
+                }
+            }
+            return fallback;
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    // ==================== 前台包轮询 ====================
+    private static Map<Integer, String> pollForegroundNow() {
+        Map<Integer, String> out = new HashMap<>();
+        Process p = null;
+        BufferedReader br = null;
+        try {
+            p = new ProcessBuilder("/system/bin/sh", "-c",
+                    "export PATH=/system/bin:/system_ext/bin:$PATH; dumpsys activity activities 2>/dev/null").start();
+            br = new BufferedReader(new InputStreamReader(p.getInputStream(), "UTF-8"), 8192);
+            int curDisp = -1;
+            String line;
+            while ((line = br.readLine()) != null) {
+                Matcher dm = DISP_HDR_RE.matcher(line.trim());
+                if (dm.find()) {
+                    try { curDisp = Integer.parseInt(dm.group(1)); } catch (Throwable ignored) { curDisp = -1; }
+                    continue;
+                }
+                if (curDisp >= 0 && !out.containsKey(curDisp) && line.contains("topResumedActivity=ActivityRecord{")) {
+                    Matcher pm = TOP_PKG_RE.matcher(line);
+                    if (pm.find()) out.put(curDisp, pm.group(1));
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (br != null) try { br.close(); } catch (Throwable ignored) { }
+            if (p != null) try { p.destroyForcibly(); } catch (Throwable ignored) { }
+        }
+        if (!out.isEmpty()) {
+            topPkgs.clear();
+            topPkgs.putAll(out);
+        }
+        return out;
+    }
+
+    // ==================== 反射初始化 ====================
+    private static void initReflection() {
+        try {
+            Class<?> imgCls = Class.forName("android.hardware.input.InputManagerGlobal");
+            inputManager = imgCls.getMethod("getInstance").invoke(null);
+            injectMethod = imgCls.getMethod("injectInputEvent", android.view.InputEvent.class, int.class);
+        } catch (Throwable t) {
+            System.out.println("init IM err " + rootCause(t));
+        }
+        try {
+            setDisplayMethod = KeyEvent.class.getMethod("setDisplayId", int.class);
+        } catch (Throwable t) {
+            System.out.println("init setDisplayId err " + t);
+        }
+        try {
+            Class<?> dgmCls = Class.forName("android.hardware.display.DisplayManagerGlobal");
+            dgmInstance = dgmCls.getMethod("getInstance").invoke(null);
+            getDisplayInfoMethod = dgmCls.getMethod("getDisplayInfo", int.class);
+        } catch (Throwable t) {
+            System.out.println("init DGM err " + rootCause(t));
+        }
+    }
+
+    private static void ensureSysCtx() {
+        if (sysCtx != null) return;
+        try {
+            if (android.os.Looper.myLooper() == null) android.os.Looper.prepare();
+            Class<?> at = Class.forName("android.app.ActivityThread");
+            Object atObj = sysCtxActivityThread;
+            if (atObj == null) {
+                atObj = at.getMethod("systemMain").invoke(null);
+                sysCtxActivityThread = atObj;
+            }
+            sysCtx = (Context) at.getMethod("getSystemContext").invoke(atObj);
+            System.out.println("sysCtx ready pkg=" + sysCtx.getPackageName());
+        } catch (Throwable t) {
+            if (!sysCtxErrLogged) {
+                sysCtxErrLogged = true;
+                System.out.println("sysCtx init err " + rootCause(t));
+            }
+        }
+    }
+
+    private static Throwable rootCause(Throwable t) {
+        Throwable c = t;
+        while (c != null && c.getCause() != null) c = c.getCause();
+        return c == null ? t : c;
+    }
+
+    // ==================== 状态回执 ====================
+    static void requestStatusSoon() {
+        statusDirty = true;
+        ScheduledExecutorService s = scheduler;
+        if (s != null && running) {
+            try {
+                s.execute(() -> {
+                    try { writeStatusNow(); } catch (Throwable ignored) { }
+                });
+            } catch (Throwable ignored) { }
+        }
+    }
+
+    private static void writeStatusNow() {
+        synchronized (STATUS_LOCK) {
+            try {
+                DaemonStatus st = new DaemonStatus();
+                st.pid = android.os.Process.myPid();
+                st.stamp = stamp;
+                st.heartbeatMs = System.currentTimeMillis();
+                st.grabState = grabState;
+                st.grabNode = grabNode;
+                st.targetDisplayId = resolveTargetDisplayId();
+                String pkg = topPkgs.get(st.targetDisplayId);
+                st.targetPkg = pkg == null ? "" : pkg;
+                st.pointerMode = "native";
+                st.lastError = lastError;
+                st.extDisplayId = extDisplayId;
+                st.write();
+                statusDirty = false;
+                lastStatusWriteMs = SystemClock.uptimeMillis();
+            } catch (Throwable ignored) { }
+        }
+    }
+
+    private static void noteError(String err) {
+        if (err == null) return;
+        if (err.length() > 240) err = err.substring(0, 240);
+        lastError = err;
+        System.out.println("PilotDaemon error: " + err);
+    }
+
+    static void log(String msg) {
+        System.out.println("PilotDaemon " + msg);
+    }
+
+    // ==================== 退出清理 ====================
+    private static void shutdownNow(int code) {
+        running = false;
+        cleanupOnExit();
+        try { PilotPaths.PID_FILE.delete(); } catch (Throwable ignored) { }
+        try { PilotPaths.STAMP_FILE.delete(); } catch (Throwable ignored) { }
+        // 锁目录由触发退出的一方移除（App 停守护 / 脚本停止），这里不重复删
+        System.exit(code);
+    }
+
+    private static void cleanupOnExit() {
+        if (!cleanupDone.compareAndSet(false, true)) return;
+        try { if (router != null) router.shutdown(); } catch (Throwable ignored) { }
+        try { if (scheduler != null) scheduler.shutdownNow(); } catch (Throwable ignored) { }
+        try { if (actionExecutor != null) actionExecutor.shutdownNow(); } catch (Throwable ignored) { }
+        // 关闭所有被 grab 的 fd：内核立即释放独占，遥控器恢复原生通路
+        for (Map.Entry<String, FileDescriptor> e : grabFds.entrySet()) {
+            try { Os.close(e.getValue()); } catch (Throwable ignored) { }
+        }
+        grabFds.clear();
+    }
+
+    /** M2 接入鼠标引擎后在此安全复位触点/子态。 */
+    static void resetPointerTransient(String why) {
+    }
+
+    static void sleepQuiet(long ms) {
+        try { Thread.sleep(ms); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+    }
+
+    // ==================== Host 实现 ====================
+    private static final class DaemonHost implements KeyRouter.Host {
+        @Override public void injectTargeted(LogicalKey key, int action, int repeat, long downTime) {
+            int disp = resolveTargetDisplayId();
+            injectKeyEvent(disp, key.androidKeyCode, downTime, SystemClock.uptimeMillis(), action, repeat, 0);
+        }
+
+        @Override public void injectGlobal(LogicalKey key, int action, int repeat, long downTime) {
+            injectKeyEvent(-1, key.androidKeyCode, downTime, SystemClock.uptimeMillis(), action, repeat, 0);
+        }
+
+        @Override public void onSwitchTarget() {
+            if ("NONE".equals(config.menuLongAction)) return;
+            switchTarget();
+        }
+
+        @Override public void onTogglePointer() {
+            if ("NONE".equals(config.backLongAction)) return;
+            log("long-press back TOGGLE_POINTER stub (M2 pointer engine)");
+        }
+
+        @Override public void onHomeShort() {
+            homeShort();
+        }
+
+        @Override public void onToggleFullscreen() {
+            toggleFullscreenAsync();
+        }
+
+        @Override public void onVoice() {
+            long now = SystemClock.uptimeMillis();
+            if (now - lastVoiceLogMs > 2000L) {
+                lastVoiceLogMs = now;
+                log("voice key consumed locally (first version empty)");
+            }
+        }
+
+        @Override public void log(String msg) {
+            PilotDaemon.log(msg);
+        }
+    }
+}
