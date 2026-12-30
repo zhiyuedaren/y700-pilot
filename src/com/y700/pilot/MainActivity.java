@@ -791,6 +791,8 @@ public class MainActivity extends Activity implements DisplayManager.DisplayList
         LinearLayout pills = new LinearLayout(this);
         pills.setOrientation(LinearLayout.HORIZONTAL);
         pills.setGravity(Gravity.CENTER_VERTICAL);
+        // 目标屏右上角有守护常显模式角标，顶部胶囊整体左收一点避免被角标压住文字
+        pills.setPadding(0, 0, d(32), 0);
         extPill = new Widgets.PillView(this, true, portrait ? 14 : 13, portrait ? 14 : 13, portrait ? 8 : 7);
         rootPill = new Widgets.PillView(this, true, portrait ? 14 : 13, portrait ? 14 : 13, portrait ? 8 : 7);
         pills.addView(extPill);

@@ -323,8 +323,10 @@ final class Widgets {
         }
 
         @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-            setMeasuredDimension(resolveSize(dp(getContext(), wDp), widthMeasureSpec),
-                    resolveSize(dp(getContext(), hDp), heightMeasureSpec));
+            // 四周预留 5dp 留给焦点环，使焦点环完整包住开关轨道而不贴边裁切
+            int ringPad = Math.round(dp(getContext(), 5) * 2f);
+            setMeasuredDimension(resolveSize(dp(getContext(), wDp) + ringPad, widthMeasureSpec),
+                    resolveSize(dp(getContext(), hDp) + ringPad, heightMeasureSpec));
         }
 
         @Override protected void onFocusChanged(boolean gainFocus, int direction, android.graphics.Rect previouslyFocusedRect) {
@@ -334,27 +336,31 @@ final class Widgets {
 
         @Override protected void onDraw(Canvas canvas) {
             float w = getWidth(), h = getHeight();
+            float ringPad = dp(getContext(), 5);
             float pad = dp(getContext(), 6);
-            float r = h / 2f;
+            RectF track = new RectF(ringPad, ringPad, w - ringPad, h - ringPad);
+            float r = track.height() / 2f;
             p.setShader(null);
             p.setStyle(Paint.Style.FILL);
             p.setColor(checked ? BLUE : 0xFFCBD5E1);
-            canvas.drawRoundRect(new RectF(0, 0, w, h), r, r, p);
+            canvas.drawRoundRect(track, r, r, p);
 
-            float kr = h / 2f - pad;
-            float kx = checked ? w - pad - kr : pad + kr;
-            float ky = h / 2f;
+            float kr = track.height() / 2f - pad;
+            float kx = checked ? track.right - pad - kr : track.left + pad + kr;
+            float ky = track.centerY();
             p.setColor(Color.WHITE);
             p.setShadowLayer(dp(getContext(), 5), 0, dp(getContext(), 2), 0x380F172A);
             canvas.drawCircle(kx, ky, kr, p);
             p.clearShadowLayer();
 
             if (isFocused()) {
+                // 与外轨同心、完整可见的蓝色胶囊焦点环（中间留白，不与蓝色轨道糊在一起）
                 p.setStyle(Paint.Style.STROKE);
-                p.setStrokeWidth(dp(getContext(), 3));
-                p.setColor(BLUE_DEEP);
-                float inset = -dp(getContext(), 2);
-                canvas.drawRoundRect(new RectF(inset, inset, w - inset, h - inset), r - inset, r - inset, p);
+                float sw = dp(getContext(), 2.6f);
+                p.setStrokeWidth(sw);
+                p.setColor(BLUE);
+                float half = sw / 2f;
+                canvas.drawRoundRect(new RectF(half, half, w - half, h - half), (h - sw) / 2f, (h - sw) / 2f, p);
             }
         }
     }

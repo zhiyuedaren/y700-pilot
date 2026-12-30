@@ -5,7 +5,7 @@
 
 ## 0. 新窗口从这里开始（2026-12-30 交接状态）
 
-**当前进度（2026-12-30 更新）**：架构原型 `ui/architecture.html`、App UI 设计稿 `ui/app-design.html` 已定稿；**M1（工程骨架/最小守护，commit `4174176`）、M2（模拟鼠标+角标，commit `5d8eeb1`）、M3（第一版极简 App UI：`MainActivity` + `Widgets` 横竖屏双布局）均已完成本地编码与 `build.bat` 编译静态自检，尚未真机安装/联调**。下一步：先向用户确认平板当前 adb 连接方式、设备号与遥控器配对状态，按 M1→M2→M3 顺序真机分步验收（首次 KernelSU 授权后需彻底关一次 App 重开）。
+**当前进度（2026-12-30 更新）**：架构原型 `ui/architecture.html`、App UI 设计稿 `ui/app-design.html` 已定稿；**M1（工程骨架/最小守护，commit `4174176`）、M2（模拟鼠标+角标，commit `5d8eeb1`）、M3（第一版极简 App UI：`MainActivity` + `Widgets` 横竖屏双布局）均已完成本地编译与真机装机联调**：触屏开关/透明度滑杆热加载、物理遥控器注入与长短按（方向/OK/MENU/返回/房子/语音/音量）、模拟鼠标（光标移动/点击/拖动锁/滚动锁/横滑/5s 空闲隐藏）、横竖屏布局、生命周期四铁律与异常态「重新拉起」均已实测通过；仅外接屏双屏路由与电源键尚未实测。
 - 推荐编码推进顺序（已完成，记录如下）：
 1. **M1 工程骨架与最小守护（本地可编译先行）**：
    - 先实现无 Gradle 的 `build.bat`（JDK17 `D:\dev\tools\jdk17` + SDK `D:\dev\tools\android-sdk` build-tools `35.0.0`：javac + aapt2 + d8 + apksigner），产出 `out/y700-pilot.apk`。
