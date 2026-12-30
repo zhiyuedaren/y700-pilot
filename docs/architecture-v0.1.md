@@ -107,6 +107,18 @@
      - `117 ACTION_UP`（`metaState = 0`）。节流防抖：500ms 内重复长按只执行一次。
 - **M1 真机验证点**：① `Win+↓`（20）在新刷系统的当前 ZUI 版本上是否确实切回 freeform 小窗（老代码注释记录快捷键映射，需在本次新系统上实拍确认）；② 注入后从 focus 到窗口铺满/缩回的耗时与有无闪屏（预期只由 SystemUI 内部 transits 执行，不应出现旧桌面替代那种闪屏）；③ 平板内置屏 `displayId=0` 在非 `enableOvBase` 状态下是否忽略该组合键（忽略则无副作用）；④ 若鼠标模式下长按房子键，确认光标不被误点或残留触点。
 
+### 5.2 外接屏桌面模式真全屏（Desktop Immersive，2026-12-30 补充）
+
+ZUI 外接屏处于桌面模式时，应用以 freeform 窗口运行；`Win+↑` 只会进入 maximized freeform（仍保留标题栏 / 顶部状态栏 / 底部任务栏），并非无上下条的真全屏。反编译 `ZuiSystemUI` 确认：
+
+- 真全屏由 `DesktopImmersiveController` 管理，唯一进入状态改动是 `DefaultWindowDecorationActions.onImmersiveOrRestore(task)`：`setIsDesktopImmersiveChange(true)` + `Transitions.startTransition(6, wct, DesktopImmersiveController)`；进入后任务 bounds 铺满整块外接屏，标题栏/状态栏/任务栏全部隐藏。
+- 键盘手势 `Win+↑ / Win+↓` 对应的 `DesktopModeWindowDecorViewModel` 分支在非沉浸态只调用 `onMaximizeOrRestore`（不会进入桌面沉浸）；沉浸态下 `Win+↓` 可触发退出。
+- 与用户点击标题栏右上角「全屏/桌面沉浸」按钮等效的守护实现（不修改系统源码/ZUI 桌面，也不调用 `setWindowingMode` / `applyTransaction`）：
+  - 仅当 `targetDisplayId != 0` 且该屏顶层任务 `mode=freeform` 时启用：守护解析 `dumpsys activity activities` 中该 Display 段顶层任务（taskId、`mode`、`mBounds`）与 Display 实际像素尺寸/densityDpi。
+  - 任务 bounds 未覆盖整屏（标题栏可见）：按任务 bounds 右上角相对坐标（ZUI 标题栏按钮自右向左为关闭/最大化/桌面沉浸/最小化，桌面沉浸按钮中心约在右边界 - 98dp、上边界 + 20dp，按 densityDpi/160 换算像素）向目标屏注入一次 `SOURCE_TOUCHSCREEN` 短点（DOWN 55ms UP），点击 ZUI 官方标题栏全屏按钮进入桌面沉浸。
+  - 任务 bounds 已覆盖整屏（沉浸态）：向目标屏注入 `Win+↓` 退出桌面沉浸，回到带上下条的 freeform 窗口。
+  - 该触摸仅用于点击 ZUI 窗口标题栏系统按钮，不用于跨 App 切换焦点或点击应用内容；桌面/SystemUI/Pilot 自身仍忽略。其他场景（内置屏、非 freeform 任务或顶层任务解析失败）保持原 `Win+↑` / `Win+↓` 逻辑。
+
 **原则：App 配置与守护学习记忆分开存；一律原子写（写同目录 `.tmp` 后 rename），守护只读 App 配置，不用 SharedPreferences 跨进程共享。**
 
 ### 6.1 App 拥有的全局配置：`files/config.properties`

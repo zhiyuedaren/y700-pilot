@@ -8,6 +8,7 @@ import android.system.OsConstants;
 import android.view.Display;
 import android.view.InputDevice;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -54,6 +55,19 @@ public class PilotDaemon {
     private static final Pattern DISP_HDR_RE = Pattern.compile("^Display #(\\d+)");
     private static final Pattern TOP_PKG_RE = Pattern.compile(
             "topResumedActivity=ActivityRecord\\{[^\\s]+\\s+u\\d+\\s+([a-zA-Z0-9_.]+)/");
+    private static final Pattern TASK_HDR_RE = Pattern.compile(
+            "^\\* Task\\{[^#]*#(\\d+)\\b.*?\\bmode=(\\w+)");
+    private static final Pattern TASK_BOUNDS_RE = Pattern.compile(
+            "Rect\\((-?\\d+),\\s*(-?\\d+)\\s*-\\s*(-?\\d+),\\s*(-?\\d+)\\)");
+
+    /** 目标屏当前 top resumed task 的快照（供外接屏桌面沉浸判断/按钮坐标计算）。 */
+    private static final class TopTask {
+        String pkg;
+        int taskId = -1;
+        String mode = "";
+        int l, t, r, b;
+        boolean hasBounds;
+    }
 
     // ==================== 进程级共享状态 ====================
     private static volatile boolean running = false;
@@ -74,6 +88,7 @@ public class PilotDaemon {
     private static boolean grabAbortedByStop = false;
 
     private static final Map<Integer, String> topPkgs = new ConcurrentHashMap<>();
+    private static final Map<Integer, TopTask> topTasks = new ConcurrentHashMap<>();
     static volatile boolean remoteActive = false; // 遥控活跃（任一遥控键按下；触屏后置 false 隐藏光标）
 
     private static ScheduledExecutorService scheduler;
@@ -563,6 +578,13 @@ public class PilotDaemon {
             log("fullscreen ignore: launcher/system pkg=" + pkg + " display=" + target);
             return;
         }
+        // ZUI 外接屏桌面自由窗口：真全屏 = Desktop Immersive（隐藏标题栏/状态栏/任务栏）。
+        // 唯一官方入口是标题栏右上角「全屏/桌面沉浸」按钮（onImmersiveOrRestore），
+        // Win+↑ 只走 maximized freeform（保留上下条），因此这里点击该按钮进入，沉浸态用 Win+↓ 退出。
+        TopTask tt = topTasks.get(target);
+        if (target != 0 && tt != null && pkg.equals(tt.pkg) && tt.hasBounds) {
+            if (tryExternalDesktopImmersive(target, pkg, tt)) return;
+        }
         Object atm = atmService();
         if (atm == null) {
             noteError("fullscreen: ActivityTaskManager service unavailable");
@@ -583,6 +605,114 @@ public class PilotDaemon {
         int dpad = (fs != null && fs) ? KeyEvent.KEYCODE_DPAD_DOWN : KeyEvent.KEYCODE_DPAD_UP;
         boolean ok = injectFullscreenShortcut(target, dpad);
         log("fullscreen toggle pkg=" + pkg + " fullscreenBefore=" + fs + " inject=" + (dpad == KeyEvent.KEYCODE_DPAD_UP ? "Win+UP" : "Win+DOWN") + " ok=" + ok);
+    }
+
+    /** 外接屏桌面自由窗口的全屏切换：进入走标题栏官方沉浸按钮，退出走 Win+↓。返回 true 表示已处理。 */
+    private static boolean tryExternalDesktopImmersive(int target, String pkg, TopTask tt) {
+        if (!"freeform".equalsIgnoreCase(tt.mode)) return false;
+        int[] wd = getRealDisplaySizeDensity(target);
+        int dispW = wd[0], dispH = wd[1], dpi = wd[2];
+        if (dispW <= 0 || dispH <= 0) return false;
+
+        if (isDesktopImmersiveBounds(tt, dispW, dispH)) {
+            log("fullscreen immersive exit pkg=" + pkg + " task=" + tt.taskId
+                    + " bounds=" + tt.l + "," + tt.t + "," + tt.r + "," + tt.b + " display=" + target);
+            boolean ok = injectFullscreenShortcut(target, KeyEvent.KEYCODE_DPAD_DOWN);
+            log("fullscreen immersive exit result inject=Win+DOWN ok=" + ok);
+            return true;
+        }
+        // 非沉浸的自由窗口若已覆盖整屏（异常/过渡态），不按标题栏按钮坐标乱点，回落旧逻辑。
+        if (tt.b - tt.t >= dispH - 1 && tt.r - tt.l >= dispW - 1) return false;
+
+        float scale = dpi > 0 ? dpi / 160f : 1f;
+        // ZUI 标题栏右侧按钮自右向左：关闭(26dp) / 最大化(62dp) / 桌面沉浸全屏(98dp) / 最小化(134dp)；
+        // 垂直中心约在标题栏中部（约 20dp）。坐标相对任务窗口左上角。
+        int tx = Math.round(tt.r - 98f * scale);
+        int ty = Math.round(tt.t + 20f * scale);
+        if (tx <= tt.l || tx >= tt.r || ty <= tt.t || ty >= tt.b) return false;
+        log("fullscreen immersive enter pkg=" + pkg + " task=" + tt.taskId
+                + " bounds=" + tt.l + "," + tt.t + "," + tt.r + "," + tt.b
+                + " tap=" + tx + "," + ty + " display=" + target);
+        boolean ok = injectTapOnDisplay(target, tx, ty);
+        sleepQuiet(500L);
+        pollForegroundNow();
+        TopTask after = topTasks.get(target);
+        boolean nowImmersive = after != null && after.hasBounds && isDesktopImmersiveBounds(after, dispW, dispH);
+        log("fullscreen immersive enter result tap=" + ok + " nowImmersive=" + nowImmersive);
+        return true;
+    }
+
+    private static boolean isDesktopImmersiveBounds(TopTask tt, int dispW, int dispH) {
+        return tt.hasBounds && tt.l <= 1 && tt.t <= 1
+                && tt.r - tt.l >= dispW - 2 && tt.b - tt.t >= dispH - 2;
+    }
+
+    private static int[] getRealDisplaySizeDensity(int displayId) {
+        try {
+            Context ctx = sysCtx;
+            if (ctx != null) {
+                DisplayManager dm = (DisplayManager) ctx.getSystemService(Context.DISPLAY_SERVICE);
+                if (dm != null) {
+                    Display d = dm.getDisplay(displayId);
+                    if (d != null) {
+                        android.util.DisplayMetrics m = new android.util.DisplayMetrics();
+                        d.getRealMetrics(m);
+                        if (m.widthPixels > 0 && m.heightPixels > 0) {
+                            return new int[]{m.widthPixels, m.heightPixels, m.densityDpi};
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+        try {
+            if (getDisplayInfoMethod != null && dgmInstance != null) {
+                Object info = getDisplayInfoMethod.invoke(dgmInstance, displayId);
+                int w = readIntField(info, "logicalWidth", 0);
+                int h = readIntField(info, "logicalHeight", 0);
+                int dpi = readIntField(info, "logicalDensityDpi", 0);
+                if (dpi <= 0) dpi = readIntField(info, "densityDpi", 0);
+                if (w > 0 && h > 0) return new int[]{w, h, dpi > 0 ? dpi : 160};
+            }
+        } catch (Throwable ignored) { }
+        return new int[]{0, 0, 160};
+    }
+
+    /** 仅向目标屏注入标题栏按钮的触摸点击（不改焦点注入假点击）。 */
+    private static boolean injectTapOnDisplay(int disp, float x, float y) {
+        if (inputManager == null || injectMethod == null || setDisplayMethod == null) return false;
+        try {
+            long down = SystemClock.uptimeMillis();
+            boolean d = sendTouchEvent(disp, MotionEvent.ACTION_DOWN, down, down, x, y);
+            sleepQuiet(55L);
+            boolean u = sendTouchEvent(disp, MotionEvent.ACTION_UP, down, SystemClock.uptimeMillis(), x, y);
+            return d && u;
+        } catch (Throwable t) {
+            noteError("fullscreen tap err " + rootCause(t));
+            return false;
+        }
+    }
+
+    private static boolean sendTouchEvent(int disp, int action, long downTime, long eventTime, float x, float y) {
+        try {
+            MotionEvent.PointerProperties pp = new MotionEvent.PointerProperties();
+            pp.id = 0;
+            pp.toolType = MotionEvent.TOOL_TYPE_FINGER;
+            MotionEvent.PointerCoords pc = new MotionEvent.PointerCoords();
+            pc.x = x;
+            pc.y = y;
+            pc.pressure = 1f;
+            pc.size = 1f;
+            MotionEvent ev = MotionEvent.obtain(downTime, eventTime, action, 1,
+                    new MotionEvent.PointerProperties[]{pp}, new MotionEvent.PointerCoords[]{pc},
+                    0, 0, 1f, 1f, -1, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
+            setDisplayMethod.invoke(ev, disp);
+            Object r = injectMethod.invoke(inputManager, ev, 0);
+            ev.recycle();
+            return Boolean.TRUE.equals(r);
+        } catch (Throwable t) {
+            noteError("fullscreen touch err " + rootCause(t));
+            return false;
+        }
     }
 
     private static boolean isIgnoredFullscreenPkg(String pkg) {
@@ -813,6 +943,7 @@ public class PilotDaemon {
     // ==================== 前台包轮询 ====================
     private static Map<Integer, String> pollForegroundNow() {
         Map<Integer, String> out = new HashMap<>();
+        Map<Integer, TopTask> tasks = new HashMap<>();
         Process p = null;
         BufferedReader br = null;
         try {
@@ -820,16 +951,62 @@ public class PilotDaemon {
                     "export PATH=/system/bin:/system_ext/bin:$PATH; dumpsys activity activities 2>/dev/null").start();
             br = new BufferedReader(new InputStreamReader(p.getInputStream(), "UTF-8"), 8192);
             int curDisp = -1;
+            int curTaskId = -1;
+            String curTaskMode = "";
+            int curL = 0, curT = 0, curR = 0, curB = 0;
+            boolean curHasBounds = false;
+            boolean curTopCaptured = false;
             String line;
             while ((line = br.readLine()) != null) {
-                Matcher dm = DISP_HDR_RE.matcher(line.trim());
+                String s = line.trim();
+                Matcher dm = DISP_HDR_RE.matcher(s);
                 if (dm.find()) {
                     try { curDisp = Integer.parseInt(dm.group(1)); } catch (Throwable ignored) { curDisp = -1; }
+                    curTaskId = -1;
+                    curTaskMode = "";
+                    curHasBounds = false;
+                    curTopCaptured = false;
                     continue;
                 }
-                if (curDisp >= 0 && !out.containsKey(curDisp) && line.contains("topResumedActivity=ActivityRecord{")) {
+                if (curDisp < 0) continue;
+                if (s.startsWith("* Task{")) {
+                    Matcher tm = TASK_HDR_RE.matcher(s);
+                    if (tm.find()) {
+                        try { curTaskId = Integer.parseInt(tm.group(1)); } catch (Throwable ignored) { curTaskId = -1; }
+                        curTaskMode = tm.group(2);
+                    } else {
+                        curTaskId = -1;
+                        curTaskMode = "";
+                    }
+                    curHasBounds = false;
+                    continue;
+                }
+                if (curTaskId >= 0 && !curHasBounds && s.startsWith("mBounds=Rect(")) {
+                    Matcher bm = TASK_BOUNDS_RE.matcher(s);
+                    if (bm.find()) {
+                        try {
+                            curL = Integer.parseInt(bm.group(1));
+                            curT = Integer.parseInt(bm.group(2));
+                            curR = Integer.parseInt(bm.group(3));
+                            curB = Integer.parseInt(bm.group(4));
+                            curHasBounds = true;
+                        } catch (Throwable ignored) { }
+                    }
+                }
+                if (!curTopCaptured && s.contains("topResumedActivity=ActivityRecord{")) {
                     Matcher pm = TOP_PKG_RE.matcher(line);
-                    if (pm.find()) out.put(curDisp, pm.group(1));
+                    if (pm.find()) {
+                        String pkg = pm.group(1);
+                        if (!out.containsKey(curDisp)) out.put(curDisp, pkg);
+                        TopTask tt = new TopTask();
+                        tt.pkg = pkg;
+                        tt.taskId = curTaskId;
+                        tt.mode = curTaskMode;
+                        tt.l = curL; tt.t = curT; tt.r = curR; tt.b = curB;
+                        tt.hasBounds = curHasBounds;
+                        tasks.put(curDisp, tt);
+                        curTopCaptured = true;
+                    }
                 }
             }
         } catch (Throwable ignored) {
@@ -840,6 +1017,8 @@ public class PilotDaemon {
         if (!out.isEmpty()) {
             topPkgs.clear();
             topPkgs.putAll(out);
+            topTasks.clear();
+            topTasks.putAll(tasks);
         }
         return out;
     }
@@ -854,7 +1033,9 @@ public class PilotDaemon {
             System.out.println("init IM err " + rootCause(t));
         }
         try {
-            setDisplayMethod = KeyEvent.class.getMethod("setDisplayId", int.class);
+            Class<?> ie = Class.forName("android.view.InputEvent");
+            setDisplayMethod = ie.getDeclaredMethod("setDisplayId", int.class);
+            setDisplayMethod.setAccessible(true);
         } catch (Throwable t) {
             System.out.println("init setDisplayId err " + t);
         }
