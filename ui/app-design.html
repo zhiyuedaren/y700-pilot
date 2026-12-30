@@ -231,9 +231,9 @@
           <div class="monitor m-tab target" id="mon-tab">
             <div class="mon-ui-txt">ZUI 桌面 / 原生应用</div>
             <div class="cards-row">
-              <div class="app-card-fake focused" id="focus-tab">当前焦点</div>
-              <div class="app-card-fake">应用 B</div>
-              <div class="app-card-fake">应用 C</div>
+              <div class="app-card-fake focused" id="focus-tab">设置</div>
+              <div class="app-card-fake">视频</div>
+              <div class="app-card-fake">浏览器</div>
             </div>
             <div class="mon-cursor" id="cursor-tab" style="display:none">
               <div class="rip"></div>
@@ -247,9 +247,9 @@
           <div class="monitor m-ext" id="mon-ext">
             <div class="mon-ui-txt">外接屏桌面 / 视频应用</div>
             <div class="cards-row">
-              <div class="app-card-fake" id="focus-ext">焦点</div>
-              <div class="app-card-fake">视频 B</div>
-              <div class="app-card-fake">视频 C</div>
+              <div class="app-card-fake" id="focus-ext">设置</div>
+              <div class="app-card-fake">视频</div>
+              <div class="app-card-fake">浏览器</div>
             </div>
             <div class="mon-cursor" id="cursor-ext" style="display:none">
               <div class="rip"></div>
@@ -377,21 +377,17 @@ function renderShots(){
           + '</div>'
           + '<div class="u-card badge-card">'
             + '<div class="d-head" style="margin-bottom:0"><div class="d-title">模式角标</div><span class="tag-later" style="background:var(--blue-soft);color:var(--blue)">目标屏右上角常显</span></div>'
-            + '<div class="b-preview">'
-              + '<div class="bp-label">外接屏 / 平板屏画面示意</div>'
-              + '<div class="bp-tiles"><div class="bp-tile sel">焦点</div><div class="bp-tile">应用</div><div class="bp-tile">应用</div></div>'
-              + '<div class="bp-badge" id="bp-badge-'+s.key+'" style="opacity:'+(s.op/100)+'">'+ICONS.pointer(46)+'</div>'
-            + '</div>'
-            + '<div class="b-swatches">'
-              + '<div class="swatch"><div id="sw-n-'+s.key+'" style="opacity:'+(s.op/100)+'">'+ICONS.native(36)+'</div><div><div class="st">原生遥控</div><div class="ss">白线遥控器</div></div></div>'
-              + '<div class="swatch"><div id="sw-p-'+s.key+'" style="opacity:'+(s.op/100)+'">'+ICONS.pointer(36)+'</div><div><div class="st">模拟鼠标</div><div class="ss">遥控 + 箭头</div></div></div>'
+            + '<div class="b-preview" style="height:150px;display:flex;align-items:center;justify-content:space-around;gap:16px;padding:14px 20px;background:linear-gradient(150deg,#E7F0FF,#F7FAFF)">'
+              + '<div style="text-align:center"><div id="sw-n-'+s.key+'" style="opacity:'+(s.op/100)+';display:inline-block">'+ICONS.native(66)+'</div><div style="font-size:14px;font-weight:800;color:var(--ink);margin-top:8px">原生遥控</div></div>'
+              + '<div style="width:1px;height:86px;background:#D4E2F8"></div>'
+              + '<div style="text-align:center"><div id="sw-p-'+s.key+'" style="opacity:'+(s.op/100)+';display:inline-block">'+ICONS.pointer(66)+'</div><div style="font-size:14px;font-weight:800;color:var(--ink);margin-top:8px">模拟鼠标</div></div>'
             + '</div>'
             + '<div class="slider-wrap">'
               + '<div class="slider-top"><b>图标透明度</b><span class="slider-val" id="op-val-'+s.key+'">'+s.op+'%</span></div>'
               + '<input type="range" id="op-slider-'+s.key+'" min="20" max="100" value="'+s.op+'" style="--pct:'+((s.op-20)/80*100)+'%">'
               + '<div class="range-scale"><span>20%（较透明）</span><span>100%（完全不透明）</span></div>'
             + '</div>'
-            + '<div class="b-tip">透明度只影响右上角模式图标，不影响模拟鼠标光标的可见度；图标样式第一版固定。</div>'
+            + '<div class="b-tip">上图就是两种模式下右上角显示的小图标本身（样式固定，二选一自动切换）。透明度只调这个小图标，不影响鼠标光标。</div>'
           + '</div>'
         + '</div>'
         + '<div class="more-card">'
@@ -416,7 +412,6 @@ function renderShots(){
       const v = Number(sl.value);
       document.getElementById('op-val-'+s.key).textContent = v+'%';
       sl.style.setProperty('--pct', ((v-20)/80*100)+'%');
-      document.getElementById('bp-badge-'+s.key).style.opacity = v/100;
       document.getElementById('sw-n-'+s.key).style.opacity = v/100;
       document.getElementById('sw-p-'+s.key).style.opacity = v/100;
     });
@@ -445,8 +440,6 @@ function renderDemo(){
     cursor.style.display = (demo.on && isTarget && demo.mode==='pointer') ? '' : 'none';
     document.getElementById('focus-'+k).classList.toggle('focused', demo.mode==='native');
   });
-  document.getElementById('focus-tab').textContent = '当前焦点';
-  document.getElementById('focus-ext').textContent = '焦点';
   document.getElementById('demo-op-val').textContent = demo.op + '%';
   const sl = document.getElementById('demo-opacity');
   sl.style.setProperty('--pct', ((demo.op-20)/80*100)+'%');
