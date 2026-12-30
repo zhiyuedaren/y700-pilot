@@ -27,7 +27,7 @@
 - 唯一 Activity：`MainActivity`（`MAIN` + `LAUNCHER`，无 `HOME` 类别），负责：
   - **首页总览**：守护运行状态、是否已持有 grab、当前总开关、当前目标屏（平板 / 外接屏）、Root 授权引导（提示去 KernelSU 管理器给 `com.y700.pilot` 开权限）。
   - **路由与按键设置**：总开关、目标屏策略（手动锁定 / 触屏跟随）、长按/短按映射配置（首批开放已验证的安全项）。
-  - **鼠标与模式规则**：默认策略（`auto`：Leanback TV 默认原生、普通 App 默认鼠标；或全原生 / 全鼠标）、按应用查看与修改单独覆盖（列表页可直接点 App 改“跟随默认 / 强制原生 / 强制鼠标”）。
+  - **鼠标与模式规则**：默认策略（`auto`：Leanback TV 默认原生、其余 App（含桌面）默认鼠标；或全原生 / 全鼠标）、按应用查看与修改单独覆盖（列表页可直接点 App 改“跟随默认 / 强制原生 / 强制鼠标”）。
   - **角标与光标外观**：角标开关、透明度滑杆、大小档位、显隐时机（常显 vs 仅遥控活跃时显示）、光标速度倍率/空闲隐藏时间。
   - **诊断与维护**：一键启动/停止守护、一键释放遥控器（紧急恢复原生输入）、查看最近 N 行守护日志、导出诊断信息。
 - **App 不做的事**：不自己画角标或光标悬浮窗（统一由守护画，保证压在第三方 App 之上且不依赖 App 存活）；不持有 grab；不跑投屏/抓帧逻辑。
@@ -118,8 +118,7 @@
 | --- | --- | --- |
 | `route_enabled` | `true`（持久化用户总闸意图） | 由 App 写。`true` = App 打开时应保证守护在跑（死了自动拉起）；`false` = App 拨关时已把守护进程彻底切断，守护不在后台待命。守护启动时读取初始配置，运行期无需靠它自杀 | 
 | `target_policy` | `manual` | `manual` / `follow_touch` |
-| `pointer_default_mode` | `auto`（用户已拍板 A） | `auto`（Leanback TV 原生、普通 App 鼠标）/ `all_native` / `all_pointer` |
-| `pointer_extra_native_pkgs` | `""` | 用户额外指定的强制原生包名（逗号分隔）。代码内建强制原生：`com.zui.launcher`、`com.zui.desktoplauncher`、`com.android.systemui`（前缀）、`com.y700.pilot`（自家设置页默认原生 D-pad 导航） |
+| `pointer_default_mode` | `auto`（用户已拍板 A） | `auto`（Leanback TV 原生、其余 App（含桌面）默认鼠标）/ `all_native` / `all_pointer`；仅 `com.y700.pilot` 自家设置页强制原生（保留 D-pad 焦点导航），ZUI 桌面、SystemUI 等不再强制原生，均可长按 `‹` 自由切换并在 `modes/<pkg>` 记忆 |
 | `back_long_action` | `TOGGLE_POINTER` | `TOGGLE_POINTER` / `NONE`（预留 `TOGGLE_TARGET` 等可配置快捷键） |
 | `menu_long_action` | `SWITCH_TARGET` | `SWITCH_TARGET` / `NONE` |
 | `menu_short_native_action` | `MENU` | 原生模式短 `≡`：`MENU`（默认） |
@@ -172,7 +171,7 @@
 
 ## 9. 已拍板结论（2026-12-30 用户确认）
 1. 角标默认**常显**当前目标屏的模式图标（选项 A），作为模式与操控位置提醒。
-2. 鼠标默认规则用 **`auto`**（选项 A）：TV（Leanback）默认原生、普通 App 默认模拟鼠标；`com.zui.launcher`、SystemUI、Pilot 自家设置页强制原生。
+2. 鼠标默认规则用 **`auto`**（选项 A）：TV（Leanback）默认原生、其余 App（含 ZUI 桌面、SystemUI）默认模拟鼠标，除 Pilot 自家设置页强制原生外均可长按 `‹` 自由切换；仅 Pilot 自家设置页强制原生（2026-12-30 更新：桌面与系统界面不再强制原生特殊处理）。
 3. 房子键：**短按 = 回当前目标屏主页**（`KEYCODE_HOME` 定向注入优先，M1 实测验证）；**房子长按 = 目标屏前台 App 全屏 ↔ 非全屏切换**（2026-12-30 拍板，用联想官方 `Win+↑` / `Win+↓` 组合键注入实现，详见 §5 补充）；**语音键第一版留空**（不弹语音助手），后续在「更多配置」开放自定义。
 4. **外设范围包含遥控器与手柄，第一版优先实现并稳定遥控器**：手柄是明确规划的第二类外设，只因遥控器更贴合当前操作场景而延后实现。第一版守护仅监听并 grab 遥控器输入源（不读取、不拦截手柄），但架构按「外设源 → 物理输入适配 → 逻辑动作 keymap → 通用路由核心」分层，手柄后续作为新的输入适配器接入，复用同一套路由与配置体系，无需重构。
 5. **平板已由用户刷成全新系统**：旧项目包、守护、系统禁用项均已清空，不做旧基线清理或检查；M0 无需碰旧配置。

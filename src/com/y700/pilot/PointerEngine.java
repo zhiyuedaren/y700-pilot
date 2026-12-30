@@ -315,23 +315,12 @@ final class PointerEngine implements KeyRouter.PointerBridge, LayerGuard.Owner {
         }
     }
 
+    /** 仅 Pilot 自家设置页强制原生（保留 D-pad 焦点导航）；其余应用（含 ZUI 桌面、SystemUI）均可自由切换。 */
     private boolean isForcedNativePkg(String pkg) {
-        if (pkg == null || pkg.isEmpty()) return false;
-        if (pkg.equals("com.zui.launcher") || pkg.equals("com.zui.desktoplauncher")
-                || pkg.startsWith("com.android.systemui")
-                || pkg.equals(PilotPaths.PKG) || pkg.equals("com.y700.desk")) {
-            return true;
-        }
-        PilotConfig c = PilotDaemon.getConfig();
-        if (c != null && c.pointerExtraNativePkgs != null && !c.pointerExtraNativePkgs.isEmpty()) {
-            for (String s : c.pointerExtraNativePkgs.split(",")) {
-                if (s.trim().equals(pkg)) return true;
-            }
-        }
-        return false;
+        return pkg != null && pkg.equals(PilotPaths.PKG);
     }
 
-    /** 自动默认规则：TV Leanback 原生、普通 App 鼠标；桌面/SystemUI/Pilot 设置页强制原生。 */
+    /** 自动默认规则：TV Leanback 原生、其余应用默认鼠标；桌面不再特殊处理。 */
     private boolean defaultPointerFor(String pkg) {
         if (pkg == null || pkg.isEmpty()) return false;
         if (isForcedNativePkg(pkg)) return false;

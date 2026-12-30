@@ -20,7 +20,6 @@ final class PilotConfig {
     boolean routeEnabled = true;
     String targetPolicy = DEFAULT_TARGET_POLICY;
     String pointerDefaultMode = DEFAULT_POINTER_MODE;
-    String pointerExtraNativePkgs = "";
     String backLongAction = DEFAULT_BACK_LONG_ACTION;
     String menuLongAction = DEFAULT_MENU_LONG_ACTION;
     String menuShortNativeAction = DEFAULT_MENU_SHORT_ACTION;
@@ -51,7 +50,6 @@ final class PilotConfig {
         c.routeEnabled = parseBool(kv.get("route_enabled"), c.routeEnabled);
         c.targetPolicy = parseChoice(kv.get("target_policy"), c.targetPolicy, "manual", "follow_touch");
         c.pointerDefaultMode = parseChoice(kv.get("pointer_default_mode"), c.pointerDefaultMode, "auto", "all_native", "all_pointer");
-        if (kv.containsKey("pointer_extra_native_pkgs")) c.pointerExtraNativePkgs = kv.get("pointer_extra_native_pkgs");
         c.backLongAction = parseChoice(kv.get("back_long_action"), c.backLongAction, "TOGGLE_POINTER", "NONE");
         c.menuLongAction = parseChoice(kv.get("menu_long_action"), c.menuLongAction, "SWITCH_TARGET", "NONE");
         c.menuShortNativeAction = parseChoice(kv.get("menu_short_native_action"), c.menuShortNativeAction, "MENU", "NONE");
@@ -76,7 +74,6 @@ final class PilotConfig {
         sb.append("route_enabled=").append(routeEnabled).append('\n');
         sb.append("target_policy=").append(targetPolicy).append('\n');
         sb.append("pointer_default_mode=").append(pointerDefaultMode).append('\n');
-        sb.append("pointer_extra_native_pkgs=").append(pointerExtraNativePkgs == null ? "" : pointerExtraNativePkgs).append('\n');
         sb.append("back_long_action=").append(backLongAction).append('\n');
         sb.append("menu_long_action=").append(menuLongAction).append('\n');
         sb.append("menu_short_native_action=").append(menuShortNativeAction).append('\n');

@@ -24,7 +24,7 @@
 - [x] 本地编码与编译完成（commit `5d8eeb1`，待真机验收）。
 - 复制精简 `PointerEngine`（去掉自家桌面/监视耦合，改 `modes/<pkg>` 记忆）与 `SurfaceControl` 角标（原生白线遥控 vs 鼠标+遥控组合图标）。
 - 加入 SF `linkToDeath` 隔离、8s 熔断、`TRUSTED_OVERLAY`、惰性事务与长按切模式强制刷新前台包。
-- 默认模式规则按拍板（建议 `auto`：TV Leanback 原生、普通 App 鼠标，`com.zui.launcher`/`systemui`/自家 App 强制原生）。
+- 默认模式规则按拍板（`auto`：TV Leanback 原生、其余 App 默认鼠标；仅自家 App 强制原生，桌面与系统界面不再特殊处理，均可长按 `‹` 自由切换）。
 - 验收：在原生 ZUI 桌面、TV App、普通网页/视频 App 上测试移动、点击、滚动锁、横滑、拖动锁、长按 `‹` 切换并重启验证记忆；重点验证光标下方点击不被遮挡吞掉、长按 `≡` 跨屏切换光标/角标立即跟随且触点无残留；静置与拔线时无图层残留。
 
 ## M3 · 第一版极简 App（UI 稿已定稿，已编码实现）

@@ -347,7 +347,7 @@
           <tr><td>音量 ± / 静音 / 电源</td><td>不拦截，原样走系统全局控制</td><td>同左</td></tr>
         </tbody>
       </table>
-      <div class="table-note">补充边界：未接外接屏或外接屏拔出时，守护自动回落到平板屏并先把未抬起的触点安全抬起；切到目标屏时若正处于鼠标模式且目标为 ZUI 桌面/SystemUI/Pilot 自身界面，强制按原生遥控显示与分发。长按房子键在目标屏焦点为桌面、SystemUI 等系统界面时忽略，避免误改系统窗口；主要在 PC 扩展模式的外接屏上生效（平板内置屏是否响应由 M1 真机实测确认）。</div>
+      <div class="table-note">补充边界：未接外接屏或外接屏拔出时，守护自动回落到平板屏并先把未抬起的触点安全抬起；切到目标屏时若正处于鼠标模式且目标为 Pilot 自身界面，强制按原生遥控显示与分发（其余应用含 ZUI 桌面均可自由切换）。长按房子键在目标屏焦点为桌面、SystemUI 等系统界面时忽略，避免误改系统窗口；主要在 PC 扩展模式的外接屏上生效（平板内置屏是否响应由 M1 真机实测确认）。</div>
     </div>
   </section>
 
@@ -438,7 +438,7 @@ function renderShots(){
                 + '<div class="metric"><div class="m-label">当前目标屏</div><div class="m-val '+(s.m2cls||'blue')+'">'+s.m2+(s.m2sub?'<span class="m-sub">'+s.m2sub+'</span>':'')+'</div></div>'
                 + '<div class="metric"><div class="m-label">当前模式</div><div class="m-val '+(s.m3cls||'')+'">'+s.m3+(s.m3sub?'<span class="m-sub">'+s.m3sub+'</span>':'')+'</div></div>'
               + '</div>'
-              + '<div style="margin-top:11px;background:#F5F8FF;border-radius:10px;padding:7px 12px;font-size:12px;color:#5B72A5">模式规则 <b>auto</b>：TV 应用与桌面默认原生，普通应用默认鼠标 · 长按 ‹ 手动切换</div>'
+              + '<div style="margin-top:11px;background:#F5F8FF;border-radius:10px;padding:7px 12px;font-size:12px;color:#5B72A5">模式规则 <b>auto</b>：TV 应用默认原生，其余应用默认鼠标 · 长按 ‹ 手动切换</div>'
               + (alertHtml ? alertHtml : '')
               + '<div class="d-foot"><div class="d-note">'+s.note+'</div><button class="btn-sm" '+(s.actionDis?'disabled':'')+'>'+s.actionText+'</button></div>'
             + '</div>'
@@ -516,7 +516,7 @@ function renderPortraitShots(){
             + '<div class="metric"><div class="m-label">当前目标屏</div><div class="m-val '+(s.m2cls||'blue')+'">'+s.m2+(s.m2sub?'<span class="m-sub">'+s.m2sub+'</span>':'')+'</div></div>'
             + '<div class="metric"><div class="m-label">当前模式</div><div class="m-val '+(s.m3cls||'')+'">'+s.m3+(s.m3sub?'<span class="m-sub">'+s.m3sub+'</span>':'')+'</div></div>'
           + '</div>'
-          + '<div class="p-hint">模式规则 <b>auto</b>：TV 与桌面默认原生，普通应用默认鼠标 · 长按 ‹ 切换</div>'
+          + '<div class="p-hint">模式规则 <b>auto</b>：TV 应用默认原生，其余应用默认鼠标 · 长按 ‹ 切换</div>'
           + alertHtml
           + '<div class="p-foot"><div class="d-note">'+s.note+'</div><button class="btn-sm" '+(s.actionDis?'disabled':'')+'>'+s.actionText+'</button></div>'
         + '</div>'

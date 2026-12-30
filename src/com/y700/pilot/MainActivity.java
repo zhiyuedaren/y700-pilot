@@ -513,8 +513,8 @@ public class MainActivity extends Activity implements DisplayManager.DisplayList
         daemonCard.addView(metrics, mlp);
 
         hintText = tv(portrait
-                        ? "模式规则 auto：TV 与桌面默认原生，普通应用默认鼠标 · 长按 ‹ 切换"
-                        : "模式规则 auto：TV 应用与桌面默认原生，普通应用默认鼠标 · 长按 ‹ 手动切换",
+                        ? "模式规则 auto：TV 应用默认原生，其余应用（含桌面）默认鼠标 · 长按 ‹ 切换"
+                        : "模式规则 auto：TV 应用默认原生，其余应用默认鼠标 · 长按 ‹ 手动切换",
                 portrait ? 15 : 12, 0xFF5B72A5, false);
         hintText.setBackground(Widgets.solid(this, 0xFFF5F8FF, 10f));
         hintText.setPadding(d(12), d(portrait ? 10 : 8), d(12), d(portrait ? 10 : 8));
