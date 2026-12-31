@@ -73,7 +73,7 @@ public class GestureControlService extends Service {
     private static final long POINT_RELEASE_GRACE_MS = 260L;
     private static final long STEP_COOLDOWN_MS = 140L;
     private static final float STEP_RAD = (float) Math.toRadians(330.0); // 约转一圈调一档
-    private static final float NOISE_EPS_RAD = 0.006f;
+    private static final float NOISE_EPS_RAD = 0.030f;
     private static final float MAX_FRAME_DELTA_RAD = 1.0f;
     private static final float VECTOR_SMOOTH_ALPHA = 0.38f;
     private static final int MAX_TRACK_MISSES = 8;
@@ -280,9 +280,9 @@ public class GestureControlService extends Service {
                             .setBaseOptions(base)
                             .setRunningMode(RunningMode.IMAGE)
                             .setNumHands(1)
-                            .setMinHandDetectionConfidence(0.25f)
-                            .setMinHandPresenceConfidence(0.4f)
-                            .setMinTrackingConfidence(0.4f)
+                            .setMinHandDetectionConfidence(0.5f)
+                            .setMinHandPresenceConfidence(0.55f)
+                            .setMinTrackingConfidence(0.55f)
                             .build();
             handLandmarker = HandLandmarker.createFromOptions(getApplicationContext(), opts);
             modelReady = true;
@@ -409,6 +409,7 @@ public class GestureControlService extends Service {
         List<NormalizedLandmark> lm;
         List<Landmark> world;
         String label = "";
+        float score = 1f;
         int rx, ry, rw, rh;
         String source = "";
     }
@@ -551,7 +552,7 @@ public class GestureControlService extends Service {
                     + String.format(Locale.US, "%.1f°", Math.toDegrees(delta)));
             return;
         }
-        if (Math.abs(delta) < 0.012f) {
+        if (Math.abs(delta) < 0.030f) {
             accumRad *= 0.93f;
         } else {
             float eff = Math.copySign(
@@ -560,10 +561,10 @@ public class GestureControlService extends Service {
             float cap = STEP_RAD * 3f;
             if (accumRad > cap) accumRad = cap;
             if (accumRad < -cap) accumRad = -cap;
-            if (Math.abs(delta) > 0.02f) lastDirection = delta > 0 ? 1 : -1;
+            if (Math.abs(delta) > 0.04f) lastDirection = delta > 0 ? 1 : -1;
         }
         // 悬浮提示只在真正产生旋转位移后出现，避免手刚摆出/身体晃动被误判成指向时闪一下
-        if (Math.abs(delta) >= 0.012f) {
+        if (Math.abs(delta) >= 0.030f) {
             lastRotationUiMs = now;
             if (Math.abs(accumRad) >= 0.10f) uiRotating = true;
         } else if (uiRotating && now - lastRotationUiMs > ROTATE_HUD_IDLE_MS) {
@@ -696,10 +697,13 @@ public class GestureControlService extends Service {
                 List<Category> cats = result.handedness().get(0);
                 if (cats != null && !cats.isEmpty() && cats.get(0) != null) {
                     Category c = cats.get(0);
+                    d.score = c.score();
                     d.label = c.categoryName() + "("
                             + String.format(Locale.US, "%.2f", c.score()) + ")";
                 }
             }
+            // 置信度过滤：站在镜头前的人体/杂物偶尔会被低阈值误检成手，过滤掉低分结果
+            if (d.score < 0.50f) return null;
             return d;
         } catch (Throwable t) {
             Log.e(TAG, "detectRegion failed", t);
