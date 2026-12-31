@@ -5,6 +5,12 @@
     android:versionName="0.1.0">
 
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-feature android:name="android.hardware.camera.front" android:required="false" />
 
     <!-- 普通 LAUNCHER 配置应用：绝不声明 HOME / SECONDARY_HOME -->
     <application
@@ -12,6 +18,7 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:allowBackup="false"
+        android:extractNativeLibs="true"
         android:hardwareAccelerated="true"
         android:resizeableActivity="true"
         android:supportsRtl="true"
@@ -29,5 +36,37 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 隔空手势 PoC 测试页：普通导出 Activity，不加入 LAUNCHER -->
+        <activity
+            android:name=".GestureTestActivity"
+            android:exported="true"
+            android:label="隔空手势测试"
+            android:resizeableActivity="true"
+            android:screenOrientation="sensor"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode|keyboard|keyboardHidden|navigation" />
+
+        <service
+            android:name=".GestureService"
+            android:exported="true"
+            android:foregroundServiceType="camera" />
+
+        <!-- 相对光标实验页：伸出食指出现光标，相对移动 -->
+        <activity
+            android:name=".GestureCursorActivity"
+            android:exported="true"
+            android:label="手势光标实验"
+            android:resizeableActivity="true"
+            android:screenOrientation="sensor"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode|keyboard|keyboardHidden|navigation" />
+
+        <!-- 视线光标实验页：9 点校准 + 虹膜/人脸特征映射 -->
+        <activity
+            android:name=".GazeCursorActivity"
+            android:exported="true"
+            android:label="视线光标实验"
+            android:resizeableActivity="true"
+            android:screenOrientation="sensor"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode|keyboard|keyboardHidden|navigation" />
     </application>
 </manifest>
