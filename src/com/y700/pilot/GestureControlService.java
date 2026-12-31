@@ -72,10 +72,12 @@ public class GestureControlService extends Service {
     private static final int PREFERRED_W = 1280;
     private static final int PREFERRED_H = 720;
     private static final long INFER_MIN_INTERVAL_MS = 45L;
-    private static final long POINT_RELEASE_GRACE_MS = 260L;
+    private static final long POINT_RELEASE_GRACE_MS = 900L;
     private static final long STEP_COOLDOWN_MS = 140L;
     private static final float STEP_RAD = (float) Math.toRadians(330.0); // 约转一圈调一档
-    private static final float NOISE_EPS_RAD = 0.030f;
+    private static final float NOISE_EPS_RAD = 0.018f;
+    private static final float ROTATE_DELTA_MIN_RAD = 0.018f;
+    private static final long PALM_ROTATE_RESET_MS = 120L;
     private static final float MAX_FRAME_DELTA_RAD = 1.0f;
     private static final float VECTOR_SMOOTH_ALPHA = 0.38f;
     private static final int MAX_TRACK_MISSES = 8;
@@ -167,6 +169,7 @@ public class GestureControlService extends Service {
     private int overlayDisplayId = -1;
     private long lastUiPostMs;
     private long lastDebugLogMs;
+    private static final long DEBUG_LOG_INTERVAL_MS = 100L;
 
     /** 跟随守护「操控权目标屏」：目标屏切到哪块屏，胶囊就渲染到哪块屏。 */
     private final Runnable overlayTargetWatch = new Runnable() {
@@ -566,9 +569,12 @@ public class GestureControlService extends Service {
                 if (isPointing && len < palm * 0.35f) isPointing = false;
             }
             updatePalmState(openPalm, now);
-            if (openPalm) {
-                // 张掌暂停与食指旋转互斥，避免张开手掌被当成食指角度继续累计
-                if (gestureActive) resetRotationState();
+            boolean palmStable = openPalm && palmSinceMs >= 0
+                    && now - palmSinceMs >= PALM_ROTATE_RESET_MS;
+            if (palmStable) {
+                // 张掌暂停与食指旋转互斥；只有张掌姿态稳定持续时才清空旋转进度，
+                // 避免旋转时单帧误判成张掌就把已经累计的圈数清零
+                if (gestureActive) resetRotationState("palm");
                 pointing = false;
             } else {
                 pointing = isPointing;
@@ -577,7 +583,7 @@ public class GestureControlService extends Service {
             uiAngleRad = (float) Math.atan2(vyUser, vxUser);
             uiAccumRad = accumRad;
             updateFps(now);
-            debugLog(now, det, isPointing, openPalm);
+            debugLog(now, det, isPointing, openPalm, indexExtended, vecPalm, palmStable);
             maybePostOverlay();
         } catch (Throwable t) {
             Log.e(TAG, "frame processing failed", t);
@@ -588,7 +594,12 @@ public class GestureControlService extends Service {
         }
     }
 
-    private void resetRotationState() {
+    private void resetRotationState(String reason) {
+        if (gestureActive || Math.abs(accumRad) > 0.02f) {
+            Log.i(TAG, "VOL GESTURE RESET reason=" + reason
+                    + " accum=" + String.format(Locale.US, "%.1f°", Math.toDegrees(accumRad))
+                    + " active=" + gestureActive);
+        }
         gestureActive = false;
         uiRotating = false;
         lastRotationUiMs = 0L;
@@ -602,7 +613,7 @@ public class GestureControlService extends Service {
         float len0 = (float) Math.hypot(vx, vy);
         if (len0 < 1e-3f) {
             if (gestureActive && now - lastPointingSeenMs > POINT_RELEASE_GRACE_MS) {
-                resetRotationState();
+                resetRotationState("zero_vec");
             }
             return;
         }
@@ -611,11 +622,10 @@ public class GestureControlService extends Service {
         // 手势已开始后只检查手是否在画面内、食指「指根→指尖」向量是否仍明显伸出（>=0.5 掌长），
         // 用相对长度判据代替姿态关键点判据，避免转到某些角度就清零进度。
         boolean usable = isPointing
-                || (gestureActive && handPresent && vecPalm >= 0.50f);
+                || (gestureActive && handPresent && (indexExtended || vecPalm >= 0.40f));
         if (!usable) {
-            long grace = handPresent ? POINT_RELEASE_GRACE_MS : 400L;
-            if (gestureActive && now - lastPointingSeenMs > grace) {
-                resetRotationState();
+            if (gestureActive && now - lastPointingSeenMs > POINT_RELEASE_GRACE_MS) {
+                resetRotationState(handPresent ? "not_pointing" : "hand_lost");
             }
             return;
         }
@@ -648,7 +658,7 @@ public class GestureControlService extends Service {
                     + String.format(Locale.US, "%.1f°", Math.toDegrees(delta)));
             return;
         }
-        if (Math.abs(delta) < 0.030f) {
+        if (Math.abs(delta) < ROTATE_DELTA_MIN_RAD) {
             accumRad *= 0.93f;
         } else {
             float eff = Math.copySign(
@@ -657,10 +667,10 @@ public class GestureControlService extends Service {
             float cap = STEP_RAD * 3f;
             if (accumRad > cap) accumRad = cap;
             if (accumRad < -cap) accumRad = -cap;
-            if (Math.abs(delta) > 0.04f) lastDirection = delta > 0 ? 1 : -1;
+            if (Math.abs(delta) > 0.025f) lastDirection = delta > 0 ? 1 : -1;
         }
         // 悬浮提示只在真正产生旋转位移后出现，避免手刚摆出/身体晃动被误判成指向时闪一下
-        if (Math.abs(delta) >= 0.030f) {
+        if (Math.abs(delta) >= ROTATE_DELTA_MIN_RAD) {
             lastRotationUiMs = now;
             if (Math.abs(accumRad) >= 0.10f) uiRotating = true;
         } else if (uiRotating && now - lastRotationUiMs > ROTATE_HUD_IDLE_MS) {
@@ -885,15 +895,40 @@ public class GestureControlService extends Service {
         }
     }
 
-    private void debugLog(long now, Detection det, boolean isPointing, boolean openPalm) {
-        if (now - lastDebugLogMs < 400) return;
+    private void debugLog(long now, Detection det, boolean isPointing, boolean openPalm,
+                          boolean indexExtended, float vecPalm, boolean palmStable) {
+        if (now - lastDebugLogMs < DEBUG_LOG_INTERVAL_MS) return;
         lastDebugLogMs = now;
         if (det == null) {
             Log.i(TAG, "frame: no hand, fps=" + String.format(Locale.US, "%.1f", fps)
                     + ", cost=" + lastInferCostMs + "ms");
         } else {
-            Log.i(TAG, "frame: hand=1 " + det.label + " point=" + isPointing
+            String box = "";
+            try {
+                if (det.lm != null && det.lm.size() >= 21) {
+                    float minX = Float.MAX_VALUE, maxX = -Float.MAX_VALUE;
+                    float minY = Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
+                    for (NormalizedLandmark p : det.lm) {
+                        float fx = det.rx + p.x() * det.rw;
+                        float fy = det.ry + p.y() * det.rh;
+                        if (fx < minX) minX = fx;
+                        if (fx > maxX) maxX = fx;
+                        if (fy < minY) minY = fy;
+                        if (fy > maxY) maxY = fy;
+                    }
+                    float palmPx = dist(det.lm, 0, 9, det.rw, det.rh);
+                    box = " box=" + Math.round(maxX - minX) + "x" + Math.round(maxY - minY)
+                            + " palmPx=" + Math.round(palmPx);
+                }
+            } catch (Throwable ignored) { }
+            Log.i(TAG, "frame: hand=1 " + det.label
+                    + " point=" + isPointing
+                    + " idx=" + indexExtended
                     + " palm=" + openPalm
+                    + " pstable=" + palmStable
+                    + " vec=" + String.format(Locale.US, "%.2f", vecPalm)
+                    + box
+                    + " active=" + gestureActive
                     + " vol=" + volumeIndex + "/" + volumeMax
                     + " angle=" + String.format(Locale.US, "%.1f°", Math.toDegrees(uiAngleRad))
                     + " accum=" + String.format(Locale.US, "%.1f°", Math.toDegrees(uiAccumRad))
