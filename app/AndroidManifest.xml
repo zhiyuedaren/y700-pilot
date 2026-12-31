@@ -68,5 +68,26 @@
             android:resizeableActivity="true"
             android:screenOrientation="sensor"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode|keyboard|keyboardHidden|navigation" />
+
+        <!-- 隔空音量实验页：食指绕指根顺时针/逆时针旋转调媒体音量 -->
+        <activity
+            android:name=".GestureVolumeActivity"
+            android:exported="true"
+            android:label="隔空音量实验"
+            android:resizeableActivity="true"
+            android:screenOrientation="sensor"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode|keyboard|keyboardHidden|navigation" />
+
+        <!-- 隔空音量后台服务：看视频/投屏时后台识别并静默调媒体音量 -->
+        <service
+            android:name=".GestureVolumeService"
+            android:exported="false"
+            android:foregroundServiceType="camera" />
+
+        <!-- 正式隔空手势服务：张掌暂停/播放 + 食指转圈静默调音量，由 App 隔空手势总开关启停 -->
+        <service
+            android:name=".GestureControlService"
+            android:exported="false"
+            android:foregroundServiceType="camera" />
     </application>
 </manifest>

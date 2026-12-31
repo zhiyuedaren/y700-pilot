@@ -207,3 +207,10 @@ ZUI 外接屏处于桌面模式时，应用以 freeform 窗口运行；`Win+↑`
 - **旁路充电开关**：`PowerOps.java` 调用 `android.hardware.battery.ZuiBatteryManager.getService().setBypassChargingStatus(boolean)` 写入；App 后台调用后轮询重新读取系统实际状态并反显，不对失败做虚假反显。
 - **状态/功率读取**：`PowerMonitor.java` 通过一条 root shell 复合命令读取 `dumpsys zuibattery`（`Battery bypass status`、`status:`、`AC/USB powered`）与 sysfs `/sys/class/power_supply/usb/{online,voltage_now,current_now}`、`/sys/class/power_supply/battery/{current_now,voltage_now}`；适配器有效供电时显示适配器输入功率，否则显示电池放电功率；旁路与充电状态用独立胶囊显示（充电中/未充电、旁路已开启/未开启），并做 2.5s 轮询与短时数据兜底避免闪烁。
 - **Root 前提**：两卡在 Root 未授权时置灰并提示需要 Root；旁路开关仍可操作但会按系统实际结果提示失败。`PowerOps` 与 App 共享 APK `classes.dex`，无需额外进程常驻。
+
+## 12. 隔空手势（前置摄像头，正式 App 集成，2026-12-31 新增）
+
+- **范围**：App 主界面新增「隔空手势」卡片（横屏两条手势并排、竖屏上下排列），一个总开关共用一颗前置摄像头，同时监听两个手势：① 五指张开、掌心朝向平板保持约 0.6 秒 → 派发 `KEYCODE_MEDIA_PLAY_PAUSE` 播放/暂停；② 食指以指根为轴转圈，顺时针 → 媒体音量 +1、逆时针 → −1，约 330° 一档（每圈一档）。UI 设计稿 `ui/gesture-pause-design.html`（v0.2，蓝白，已预审）。
+- **组件**：正式服务 `GestureControlService`（`com.y700.pilot/.GestureControlService`，`foregroundServiceType="camera"`，TAG `PilotGesture`，通知渠道 `pilot_gesture_ctrl`，通知 ID 7304），应用内 `GestureControlService.isRunning()` / `lastError()` 同步状态；App 配置项 `gesture_enabled`（默认 `false`），开关经 `PilotConfig` 持久化。`MainActivity` 开关点击后按需申请 `CAMERA` 运行时权限与 `SYSTEM_ALERT_WINDOW` 悬浮窗权限，成功后 `startForegroundService`；关闭开关 `stopService`。服务独立于 App 窗口生命周期，退出/划掉 App 后继续在后台识别，App 再次打开时若配置开启且服务健康则只同步状态、不重启。
+- **识别与触发**：MediaPipe Hands 本地推理，前置 Camera2 YUV（1920×1080）按约 8～10fps 处理；悬浮层为 `GestureOverlayView`（右上角 `TOP|END`、非焦点、不可触摸，`TRANSLUCENT`），上方深色状态胶囊显示「隔空手势 · 监听中」、张掌保持进度环与触发高亮，下方数字音量卡片显示方向、当前档位 `X / 15`、进度条与「约转一圈一档」，不调用系统 UI。张掌手势与食指旋转互斥；暂停手势 `PALM_HOLD_MS=600`、`PALM_RELEASE_GRACE_MS=140`、`PAUSE_COOLDOWN_MS=1500`、闪示 1200ms，触发后必须收手超过 140ms 才重新武装；音量步进阈值 `STEP_RAD≈330°`、`STEP_COOLDOWN_MS=140`，旋转开始后改用 `vecPalm>=0.50` 相对长度判据保持连续累计。
+- **音量与媒体约束**：音量和暂停都通过 App 进程内 `AudioManager` 完成。音量必须 `adjustStreamVolume(STREAM_MUSIC, dir>0?ADJUST_RAISE:ADJUST_LOWER, 0)`，flags=0 不弹系统音量条（否则投屏/外接屏画面整体变暗）；暂停通过 `dispatchMediaKeyEvent(KEYCODE_MEDIA_PLAY_PAUSE)` 对前台媒体通用生效。所有识别仅在内存完成，不保存画面。旧实验组件（`GestureService`、`GestureVolumeActivity`、`GestureVolumeService` 等）保留为实验存档，不接入正式卡片。

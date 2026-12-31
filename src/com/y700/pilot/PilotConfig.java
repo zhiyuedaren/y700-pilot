@@ -30,6 +30,7 @@ final class PilotConfig {
     float badgeOpacity = 0.9f;
     float badgeScale = 1.0f;
     String badgeVisibility = DEFAULT_BADGE_VISIBILITY;
+    boolean gestureEnabled = false;
 
     static PilotConfig defaults() {
         return new PilotConfig();
@@ -60,6 +61,7 @@ final class PilotConfig {
         c.badgeOpacity = clampF(parseFloat(kv.get("badge_opacity"), c.badgeOpacity), 0.2f, 1.0f);
         c.badgeScale = clampF(parseFloat(kv.get("badge_scale"), c.badgeScale), 0.7f, 1.5f);
         c.badgeVisibility = parseChoice(kv.get("badge_visibility"), c.badgeVisibility, "always", "active_only");
+        c.gestureEnabled = parseBool(kv.get("gesture_enabled"), c.gestureEnabled);
         return c;
     }
 
@@ -84,6 +86,7 @@ final class PilotConfig {
         sb.append("badge_opacity=").append(badgeOpacity).append('\n');
         sb.append("badge_scale=").append(badgeScale).append('\n');
         sb.append("badge_visibility=").append(badgeVisibility).append('\n');
+        sb.append("gesture_enabled=").append(gestureEnabled).append('\n');
         return sb.toString();
     }
 

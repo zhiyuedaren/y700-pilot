@@ -1,15 +1,24 @@
 package com.y700.pilot;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
 import android.hardware.display.DisplayManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Display;
@@ -98,6 +107,16 @@ public class MainActivity extends Activity implements DisplayManager.DisplayList
     private TextView bypassTip;
     private static final String BYPASS_TIP = "未接电源时也能打开开关，接通充电器后生效；拔掉电源系统会自动关闭旁路。";
 
+    // 隔空手势卡片（正式 App 接入：张掌暂停/播放 + 食指转圈调音量）
+    private static final int REQ_GESTURE_CAMERA = 7101;
+    private LinearLayout gestureCard;
+    private Widgets.SwitchView gestureSwitch;
+    private Widgets.PillView gestureBadge;
+    private LinearLayout gestureStatusRow;
+    private TextView gestureTip;
+    private int gestureCardMode = -1;
+    private boolean gesturePendingEnable = false;
+
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (!resumed) return;
@@ -179,6 +198,7 @@ public class MainActivity extends Activity implements DisplayManager.DisplayList
         main.removeCallbacks(powerTick);
         pollPowerAsync();
         main.postDelayed(powerTick, 2500L);
+        syncGestureOnResume();
     }
 
     @Override
@@ -791,6 +811,411 @@ public class MainActivity extends Activity implements DisplayManager.DisplayList
         return card;
     }
 
+    // ---------- 隔空手势卡片（总开关 + 两条手势 + 权限 / 服务启停） ----------
+    private LinearLayout buildGestureCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        int padH = d(portrait ? 24 : 22);
+        card.setPadding(padH, d(portrait ? 22 : 18), padH, d(portrait ? 22 : 18));
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+
+        int iconSize = d(portrait ? 58 : 52);
+        FrameLayout iconWrap = new FrameLayout(this);
+        iconWrap.setBackground(Widgets.gradient(this, 0xFF2B6BFF, 0xFF5B96FF, 18f, 0, 0f));
+        GestureGlyphView glyph = new GestureGlyphView(this);
+        int glyphSize = d(portrait ? 36 : 32);
+        iconWrap.addView(glyph, new FrameLayout.LayoutParams(glyphSize, glyphSize, Gravity.CENTER));
+        head.addView(iconWrap, new LinearLayout.LayoutParams(iconSize, iconSize));
+
+        LinearLayout titleCol = new LinearLayout(this);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = tv("隔空手势", portrait ? 23 : 19, Widgets.INK, true);
+        titleRow.addView(title);
+        TextView tag = tv("前置手势 · 试验版", portrait ? 13 : 11.5f, Widgets.BLUE_DEEP, true);
+        tag.setBackground(Widgets.solid(this, 0xFFEAF2FF, 999f));
+        tag.setPadding(d(portrait ? 6 : 7), d(portrait ? 4 : 3), d(portrait ? 10 : 9), d(portrait ? 4 : 3));
+        LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tagLp.leftMargin = d(9);
+        titleRow.addView(tag, tagLp);
+        gestureBadge = new Widgets.PillView(this, true, portrait ? 13 : 11.5f, portrait ? 10 : 9, portrait ? 7 : 6);
+        LinearLayout.LayoutParams gblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gblp.leftMargin = d(8);
+        titleRow.addView(gestureBadge, gblp);
+        titleCol.addView(titleRow);
+        TextView sub = tv("共用一颗前置摄像头，同时监听两个手势。", portrait ? 15.5f : 12.5f, Widgets.SUB, false);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = d(portrait ? 5 : 4);
+        titleCol.addView(sub, subLp);
+        LinearLayout.LayoutParams tclp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tclp.leftMargin = d(portrait ? 13 : 12);
+        head.addView(titleCol, tclp);
+
+        gestureSwitch = new Widgets.SwitchView(this, portrait ? 96 : 88, portrait ? 54 : 50);
+        gestureSwitch.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { onGestureSwitchClicked(); }
+        });
+        LinearLayout.LayoutParams swlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        swlp.leftMargin = d(portrait ? 12 : 14);
+        head.addView(gestureSwitch, swlp);
+        card.addView(head);
+
+        // 两条手势：横屏并排、竖屏上下
+        LinearLayout items = new LinearLayout(this);
+        items.setOrientation(portrait ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        items.setBaselineAligned(false);
+        LinearLayout item1 = buildGestureItem("1", "播放 / 暂停", "张开手掌",
+                "五指张开、掌心朝向平板，保持约 0.6 秒 → 播放 / 暂停");
+        LinearLayout item2 = buildGestureItem("2", "媒体音量", "食指转圈",
+                "食指以指根为轴转圈：顺时针 → 音量 +，逆时针 → 音量 −，约一圈一档");
+        if (portrait) {
+            items.addView(item1, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            LinearLayout.LayoutParams i2lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            i2lp.topMargin = d(11);
+            items.addView(item2, i2lp);
+        } else {
+            LinearLayout.LayoutParams i1lp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+            items.addView(item1, i1lp);
+            LinearLayout.LayoutParams i2lp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+            i2lp.leftMargin = d(12);
+            items.addView(item2, i2lp);
+        }
+        LinearLayout.LayoutParams itemsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        itemsLp.topMargin = d(portrait ? 16 : 13);
+        card.addView(items, itemsLp);
+
+        // 分隔线
+        View divider = new View(this);
+        divider.setBackgroundColor(0xFFDCE8FF);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, d(1));
+        dlp.topMargin = d(portrait ? 16 : 12);
+        card.addView(divider, dlp);
+
+        // 底部：口径 chips + 状态
+        LinearLayout foot = new LinearLayout(this);
+        foot.setOrientation(LinearLayout.HORIZONTAL);
+        foot.setGravity(Gravity.CENTER_VERTICAL);
+        Widgets.FlowLayout chips = new Widgets.FlowLayout(this, portrait ? 8 : 7, portrait);
+        chips.addView(gestureChip("无需校准"));
+        chips.addView(gestureChip("本地识别 · 不保存画面"));
+        chips.addView(gestureChip("数字音量 · 不弹系统音量条"));
+        foot.addView(chips, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        gestureStatusRow = new LinearLayout(this);
+        gestureStatusRow.setOrientation(LinearLayout.HORIZONTAL);
+        gestureStatusRow.setGravity(Gravity.CENTER_VERTICAL);
+        GestureRingView ring = new GestureRingView(this);
+        int ringSize = d(portrait ? 18 : 16);
+        gestureStatusRow.addView(ring, new LinearLayout.LayoutParams(ringSize, ringSize));
+        TextView st = tv("等待手势", portrait ? 13.5f : 12, Widgets.SUB, true);
+        LinearLayout.LayoutParams stlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        stlp.leftMargin = d(6);
+        gestureStatusRow.addView(st, stlp);
+        LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        srLp.leftMargin = d(10);
+        foot.addView(gestureStatusRow, srLp);
+        LinearLayout.LayoutParams footLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        footLp.topMargin = d(portrait ? 14 : 11);
+        card.addView(foot, footLp);
+
+        gestureTip = tv("", portrait ? 14 : 12, 0xFFB45309, false);
+        gestureTip.setLineSpacing(0f, 1.25f);
+        gestureTip.setVisibility(View.GONE);
+        LinearLayout.LayoutParams tipLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tipLp.topMargin = d(8);
+        card.addView(gestureTip, tipLp);
+        gestureCard = card;
+        return card;
+    }
+
+    private LinearLayout buildGestureItem(String num, String title, String mini, String desc) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(Widgets.stroked(this, 0xFFF8FAFF, 0xFFE4EDFF, 1f, 14f));
+        row.setPadding(d(portrait ? 12 : 12), d(portrait ? 11 : 9), d(portrait ? 12 : 12), d(portrait ? 11 : 9));
+
+        int ns = d(portrait ? 30 : 27);
+        TextView n = tv(num, portrait ? 15 : 13.5f, Widgets.BLUE, true);
+        n.setGravity(Gravity.CENTER);
+        n.setBackground(Widgets.solid(this, 0xFFEAF2FF, 999f));
+        row.addView(n, new LinearLayout.LayoutParams(ns, ns));
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(tv(title, portrait ? 17 : 14.5f, Widgets.INK, true));
+        TextView miniTv = tv(mini, portrait ? 12.5f : 11, Widgets.BLUE_DEEP, true);
+        miniTv.setBackground(Widgets.solid(this, 0xFFEAF2FF, 999f));
+        miniTv.setPadding(d(portrait ? 7 : 6), d(3), d(portrait ? 7 : 6), d(3));
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mlp.leftMargin = d(8);
+        top.addView(miniTv, mlp);
+        col.addView(top);
+        TextView dTv = tv(desc, portrait ? 15f : 12.5f, Widgets.SUB, false);
+        dTv.setLineSpacing(0f, 1.22f);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dlp.topMargin = d(portrait ? 5 : 4);
+        col.addView(dTv, dlp);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        clp.leftMargin = d(portrait ? 11 : 10);
+        row.addView(col, clp);
+        return row;
+    }
+
+    private TextView gestureChip(String text) {
+        TextView chip = tv(text, portrait ? 12.5f : 11, Widgets.BLUE_DEEP, true);
+        chip.setBackground(Widgets.solid(this, 0xFFEFF5FF, 999f));
+        chip.setPadding(d(portrait ? 9 : 8), d(portrait ? 5 : 4), d(portrait ? 9 : 8), d(portrait ? 5 : 4));
+        return chip;
+    }
+
+    private boolean hasCameraPermission() {
+        return checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean hasOverlayPermission() {
+        return Settings.canDrawOverlays(this);
+    }
+
+    private void setGestureEnabled(boolean enabled) {
+        synchronized (configLock) {
+            config.gestureEnabled = enabled;
+        }
+        queueSaveConfig();
+    }
+
+    private void startGestureService() {
+        try {
+            startForegroundService(new Intent(this, GestureControlService.class));
+        } catch (Throwable t) {
+            toast("隔空手势启动失败：" + trimMsg(String.valueOf(t.getMessage())));
+        }
+    }
+
+    private void stopGestureService() {
+        try {
+            stopService(new Intent(this, GestureControlService.class));
+        } catch (Throwable ignored) { }
+    }
+
+    private void openOverlaySettings() {
+        try {
+            Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName()));
+            startActivity(i);
+        } catch (Throwable t) {
+            toast("无法打开悬浮窗权限页，请在系统设置中手动授予");
+            gesturePendingEnable = false;
+        }
+    }
+
+    private void onGestureSwitchClicked() {
+        final boolean want;
+        synchronized (configLock) {
+            want = !config.gestureEnabled;
+        }
+        if (!want) {
+            gesturePendingEnable = false;
+            setGestureEnabled(false);
+            stopGestureService();
+            applyGestureState();
+            return;
+        }
+        if (!hasCameraPermission()) {
+            gesturePendingEnable = true;
+            requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_GESTURE_CAMERA);
+            applyGestureState();
+            return;
+        }
+        if (!hasOverlayPermission()) {
+            gesturePendingEnable = true;
+            openOverlaySettings();
+            applyGestureState();
+            return;
+        }
+        gesturePendingEnable = false;
+        setGestureEnabled(true);
+        startGestureService();
+        applyGestureState();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQ_GESTURE_CAMERA) return;
+        boolean granted = hasCameraPermission();
+        if (granted) {
+            if (!hasOverlayPermission()) {
+                gesturePendingEnable = true;
+                openOverlaySettings();
+            } else {
+                gesturePendingEnable = false;
+                setGestureEnabled(true);
+                startGestureService();
+            }
+        } else {
+            gesturePendingEnable = false;
+            toast("未授予相机权限，隔空手势未开启");
+        }
+        applyGestureState();
+    }
+
+    private void syncGestureOnResume() {
+        final boolean enabled;
+        synchronized (configLock) {
+            enabled = config.gestureEnabled;
+        }
+        if (gesturePendingEnable) {
+            if (hasCameraPermission() && hasOverlayPermission()) {
+                gesturePendingEnable = false;
+                setGestureEnabled(true);
+                startGestureService();
+            } else if (hasCameraPermission() && !hasOverlayPermission()) {
+                gesturePendingEnable = false;
+                toast("未授予悬浮窗权限，隔空手势未开启");
+            }
+            applyGestureState();
+            return;
+        }
+        if (enabled && !GestureControlService.isRunning()
+                && hasCameraPermission() && hasOverlayPermission()) {
+            startGestureService();
+        }
+        applyGestureState();
+    }
+
+    private void applyGestureState() {
+        if (gestureCard == null || gestureSwitch == null || gestureBadge == null) return;
+        final boolean enabled;
+        synchronized (configLock) {
+            enabled = config.gestureEnabled;
+        }
+        final boolean running = GestureControlService.isRunning();
+        final int mode = enabled ? (running ? 0 : 1) : 2;
+        if (mode != gestureCardMode) {
+            gestureCardMode = mode;
+            if (enabled) {
+                gestureCard.setBackground(Widgets.gradient(this, 0xFFF6FAFF, 0xFFFFFFFF, 20f, 0xFFA9C6FF, 1.5f));
+                gestureCard.setElevation(d(2));
+            } else {
+                gestureCard.setBackground(Widgets.stroked(this, Widgets.CARD, Widgets.LINE, 1.5f, 20f));
+                gestureCard.setElevation(0f);
+            }
+        }
+        gestureSwitch.setChecked(enabled);
+        if (running) {
+            gestureBadge.setPill("监听中", Widgets.GREEN, Widgets.GREEN_BG, 0xFFBBF7D0, 0xFF047857);
+        } else if (enabled) {
+            gestureBadge.setPill("启动中", Widgets.AMBER, Widgets.AMBER_BG, 0xFFFDE68A, Widgets.AMBER);
+        } else {
+            gestureBadge.setPill("未开启", 0xFF94A3B8, 0xFFF1F5F9, 0xFFE2E8F0, 0xFF64748B);
+        }
+        if (gestureStatusRow != null) {
+            gestureStatusRow.setVisibility(enabled ? View.VISIBLE : View.GONE);
+        }
+        String tip = null;
+        String err = GestureControlService.lastError();
+        if (enabled && !running && err != null && !err.isEmpty()) {
+            tip = "启动失败：" + trimMsg(err);
+        } else if (gesturePendingEnable) {
+            tip = "请授予相机与悬浮窗权限，返回后自动开启。";
+        }
+        if (gestureTip != null) {
+            if (tip == null) {
+                gestureTip.setVisibility(View.GONE);
+            } else {
+                gestureTip.setText(tip);
+                gestureTip.setVisibility(View.VISIBLE);
+            }
+        }
+    }
+
+    /** 卡片图标：手掌线条（蓝底白线，路径绘制，无需字体资源）。 */
+    private static class GestureGlyphView extends View {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path palm = new Path();
+
+        GestureGlyphView(Context c) {
+            super(c);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setStrokeJoin(Paint.Join.ROUND);
+            p.setColor(Color.WHITE);
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            int w = getWidth(), h = getHeight();
+            float s = Math.min(w, h) / 48f;
+            canvas.save();
+            canvas.translate((w - 48f * s) / 2f, (h - 48f * s) / 2f);
+            canvas.scale(s, s);
+            p.setStrokeWidth(3.2f);
+            canvas.drawLine(18f, 22f, 18f, 12f, p);
+            canvas.drawLine(23f, 20f, 23f, 9.5f, p);
+            canvas.drawLine(28f, 20f, 28f, 11f, p);
+            canvas.drawLine(33f, 23f, 33f, 16f, p);
+            palm.reset();
+            palm.moveTo(18f, 23f);
+            palm.lineTo(33f, 23f);
+            palm.cubicTo(38f, 23f, 38.5f, 29f, 38f, 34f);
+            palm.cubicTo(37.5f, 40f, 33.8f, 45f, 27.5f, 45f);
+            palm.lineTo(26f, 45f);
+            palm.cubicTo(22f, 45f, 19.5f, 43f, 17.5f, 40f);
+            palm.lineTo(12.5f, 32f);
+            palm.cubicTo(11.5f, 30f, 13.8f, 28f, 15.8f, 29.8f);
+            canvas.drawPath(palm, p);
+            canvas.restore();
+        }
+    }
+
+    /** 底部状态环：等待手势的细环（蓝色弧线）。 */
+    private static class GestureRingView extends View {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        GestureRingView(Context c) {
+            super(c);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeCap(Paint.Cap.ROUND);
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float d = getResources().getDisplayMetrics().density;
+            float w = getWidth(), h = getHeight();
+            float r = Math.min(w, h) / 2f - 2.2f * d;
+            float cx = w / 2f, cy = h / 2f;
+            p.setStrokeWidth(2.4f * d);
+            p.setColor(0xFFDCE9FF);
+            canvas.drawCircle(cx, cy, r, p);
+            p.setColor(Widgets.BLUE);
+            canvas.drawArc(new RectF(cx - r, cy - r, cx + r, cy + r), -90f, 250f, false, p);
+        }
+    }
     private void rebuildUi() {
         if (container == null) return;
         ScrollView scroll = new ScrollView(this);
@@ -1043,13 +1468,15 @@ public class MainActivity extends Activity implements DisplayManager.DisplayList
         // 电源与挂机卡片（横屏两卡并排、竖屏两卡单列）
         LinearLayout hangCard = buildHangupCard();
         LinearLayout bypassCard = buildBypassCard();
+        LinearLayout gestureCardLocal = buildGestureCard();
 
-        // D-pad 焦点顺序：大开关 → 重启/重新拉起 → 透明度滑杆 → 触发息屏挂机 → 旁路充电开关
+        // D-pad 焦点顺序：大开关 → 重启/重新拉起 → 透明度滑杆 → 触发息屏挂机 → 旁路充电开关 → 隔空手势开关
         heroSwitch.setId(View.generateViewId());
         actionBtn.setId(View.generateViewId());
         slider.setId(View.generateViewId());
         hangBtn.setId(View.generateViewId());
         bypassSwitch.setId(View.generateViewId());
+        gestureSwitch.setId(View.generateViewId());
         heroSwitch.setNextFocusDownId(actionBtn.getId());
         actionBtn.setNextFocusUpId(heroSwitch.getId());
         actionBtn.setNextFocusDownId(slider.getId());
@@ -1058,6 +1485,8 @@ public class MainActivity extends Activity implements DisplayManager.DisplayList
         hangBtn.setNextFocusUpId(slider.getId());
         hangBtn.setNextFocusDownId(bypassSwitch.getId());
         bypassSwitch.setNextFocusUpId(hangBtn.getId());
+        bypassSwitch.setNextFocusDownId(gestureSwitch.getId());
+        gestureSwitch.setNextFocusUpId(bypassSwitch.getId());
 
         // 排布：横屏两栏（左 1.34 : 右 1），竖屏单列
         final LinearLayout leftCol;
@@ -1068,6 +1497,7 @@ public class MainActivity extends Activity implements DisplayManager.DisplayList
             root.addView(badgeCard, marginTopLp(d(18), 0, 0));
             root.addView(hangCard, marginTopLp(d(18), 0, 0));
             root.addView(bypassCard, marginTopLp(d(18), 0, 0));
+            root.addView(gestureCardLocal, marginTopLp(d(18), 0, 0));
             leftCol = null; rightCol = null;
         } else {
             LinearLayout columns = new LinearLayout(this);
@@ -1127,6 +1557,10 @@ public class MainActivity extends Activity implements DisplayManager.DisplayList
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             frlp.topMargin = d(18);
             root.addView(featRow, frlp);
+            LinearLayout.LayoutParams gclp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            gclp.topMargin = d(18);
+            root.addView(gestureCardLocal, gclp);
         }
 
         // 更多配置（只读预留卡）
@@ -1251,8 +1685,10 @@ public class MainActivity extends Activity implements DisplayManager.DisplayList
         iconNative = iconPointer = null; opacityValue = tipText = null; slider = null;
         hangBtn = null; hangTip = null; bypassSwitch = null; bypassBadge = null; chargeBadge = null;
         powerBox = null; powerVal = null; powerSub = null; bypassTip = null;
+        gestureCard = null; gestureSwitch = null; gestureBadge = null; gestureStatusRow = null; gestureTip = null;
         heroMode = -1;
         powerBoxOnMode = -1;
+        gestureCardMode = -1;
         rebuildUi();
     }
 
@@ -1402,6 +1838,7 @@ public class MainActivity extends Activity implements DisplayManager.DisplayList
         slider.setValue(opacity);
 
         applyPowerState();
+        applyGestureState();
     }
 
     private void setMetric(TextView val, TextView sub, String v, String s, int valColor, int subColor) {
