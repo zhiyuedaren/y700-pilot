@@ -24,6 +24,7 @@ import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
 import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.params.StreamConfigurationMap;
+import android.hardware.display.DisplayManager;
 import android.media.AudioManager;
 import android.media.Image;
 import android.media.ImageReader;
@@ -34,6 +35,7 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 import android.util.Size;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.Surface;
@@ -162,8 +164,20 @@ public class GestureControlService extends Service {
 
     private GestureOverlayView overlayView;
     private WindowManager windowManager;
+    private int overlayDisplayId = -1;
     private long lastUiPostMs;
     private long lastDebugLogMs;
+
+    /** 跟随守护「操控权目标屏」：目标屏切到哪块屏，胶囊就渲染到哪块屏。 */
+    private final Runnable overlayTargetWatch = new Runnable() {
+        @Override public void run() {
+            if (!running) return;
+            try {
+                if (Settings.canDrawOverlays(GestureControlService.this)) refreshOverlayDisplay();
+            } catch (Throwable ignored) { }
+            if (running && uiHandler != null) uiHandler.postDelayed(this, 500L);
+        }
+    };
 
     @Override
     public void onCreate() {
@@ -213,17 +227,70 @@ public class GestureControlService extends Service {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
+    private static int dp(Context ctx, int v) {
+        return Math.round(v * ctx.getResources().getDisplayMetrics().density);
+    }
+
+    /** 读取守护回执的目标屏；守护未运行/心跳过期/外屏不存在时回落内置屏 0。 */
+    private int resolveOverlayDisplayId() {
+        try {
+            DaemonStatus ds = DaemonStatus.read();
+            if (ds != null && ds.isHealthy(System.currentTimeMillis(), null) && ds.targetDisplayId != 0) {
+                DisplayManager dm = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+                if (dm != null) {
+                    Display d = dm.getDisplay(ds.targetDisplayId);
+                    if (d != null && d.getDisplayId() == ds.targetDisplayId) return ds.targetDisplayId;
+                }
+            }
+        } catch (Throwable ignored) { }
+        return 0;
+    }
+
     private void setupOverlay() {
-        windowManager = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
-        if (windowManager == null) return;
         if (!Settings.canDrawOverlays(this)) {
             Log.w(TAG, "No SYSTEM_ALERT_WINDOW permission; overlay disabled");
             return;
         }
+        attachOverlayToDisplay(resolveOverlayDisplayId());
+        if (uiHandler != null) {
+            uiHandler.removeCallbacks(overlayTargetWatch);
+            uiHandler.postDelayed(overlayTargetWatch, 500L);
+        }
+    }
+
+    private void attachOverlayToDisplay(int displayId) {
+        Context base = this;
+        if (displayId != 0) {
+            try {
+                DisplayManager dm = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+                Display display = dm == null ? null : dm.getDisplay(displayId);
+                if (display != null && display.getDisplayId() == displayId) {
+                    base = createDisplayContext(display);
+                } else {
+                    displayId = 0;
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "createDisplayContext failed for display " + displayId, t);
+                displayId = 0;
+                base = this;
+            }
+        }
+        WindowManager wm;
         try {
-            overlayView = new GestureOverlayView(this);
+            wm = (WindowManager) base.getSystemService(Context.WINDOW_SERVICE);
+        } catch (Throwable t) {
+            wm = null;
+        }
+        if (wm == null) {
+            wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+            base = this;
+            displayId = 0;
+        }
+        if (wm == null) return;
+        try {
+            GestureOverlayView view = new GestureOverlayView(base);
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                    dp(300), dp(212),
+                    dp(base, 300), dp(base, 212),
                     WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                             | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -231,13 +298,42 @@ public class GestureControlService extends Service {
                     PixelFormat.TRANSLUCENT);
             lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
             lp.x = 0;
-            lp.y = dp(84);
-            windowManager.addView(overlayView, lp);
-            Log.i(TAG, "Overlay added");
+            lp.y = dp(base, 84);
+            wm.addView(view, lp);
+            overlayView = view;
+            windowManager = wm;
+            overlayDisplayId = displayId;
+            Log.i(TAG, "Overlay added on display " + displayId
+                    + " density=" + String.format(Locale.US, "%.2f", base.getResources().getDisplayMetrics().density));
         } catch (Throwable t) {
-            Log.e(TAG, "setupOverlay failed", t);
+            Log.e(TAG, "setupOverlay failed on display " + displayId, t);
             overlayView = null;
+            windowManager = null;
+            overlayDisplayId = -1;
+            if (displayId != 0) {
+                // 个别 ROM 不允许普通悬浮窗落到外接屏时，回落内置屏，保证至少可见
+                attachOverlayToDisplay(0);
+            }
         }
+    }
+
+    private void removeOverlay() {
+        if (overlayView != null && windowManager != null) {
+            try { windowManager.removeView(overlayView); } catch (Throwable ignored) { }
+        }
+        overlayView = null;
+        windowManager = null;
+        overlayDisplayId = -1;
+    }
+
+    private void refreshOverlayDisplay() {
+        if (!running) return;
+        int want = resolveOverlayDisplayId();
+        if (want == overlayDisplayId) return;
+        if (overlayView == null && want == 0) return;
+        Log.i(TAG, "overlay display switch " + overlayDisplayId + " -> " + want);
+        removeOverlay();
+        attachOverlayToDisplay(want);
     }
 
     private void refreshVolume() {
@@ -1048,10 +1144,8 @@ public class GestureControlService extends Service {
             try { cameraThread.quitSafely(); } catch (Throwable ignored) { }
             cameraThread = null;
         }
-        if (overlayView != null && windowManager != null) {
-            try { windowManager.removeView(overlayView); } catch (Throwable ignored) { }
-            overlayView = null;
-        }
+        if (uiHandler != null) uiHandler.removeCallbacks(overlayTargetWatch);
+        removeOverlay();
         initialized = false;
         stopForeground(true);
         super.onDestroy();
