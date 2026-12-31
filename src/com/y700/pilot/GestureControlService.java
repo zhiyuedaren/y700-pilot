@@ -78,8 +78,11 @@ public class GestureControlService extends Service {
     private static final float VECTOR_SMOOTH_ALPHA = 0.38f;
     private static final int MAX_TRACK_MISSES = 8;
     private static final long PALM_HOLD_MS = 600L;
+    private static final long PALM_SHOW_DELAY_MS = 160L;
     private static final long PALM_RELEASE_GRACE_MS = 140L;
-    private static final long PAUSE_COOLDOWN_MS = 1500L;
+    private static final long PALM_COOLDOWN_MS = 1500L;
+    private static final long PAUSE_COOLDOWN_MS = PALM_COOLDOWN_MS;
+    private static final long ROTATE_HUD_IDLE_MS = 450L;
     private static final long PAUSE_FLASH_MS = 1200L;
     private static final long VOLUME_CARD_MS = 1600L;
 
@@ -144,6 +147,7 @@ public class GestureControlService extends Service {
     private volatile boolean pointing = false;
     private volatile boolean palmHolding = false;
     private volatile boolean uiRotating = false;
+    private volatile long lastRotationUiMs = 0L;
     private volatile float palmProgress = 0f;
     private volatile float uiAngleRad = 0f;
     private volatile float uiAccumRad = 0f;
@@ -490,6 +494,7 @@ public class GestureControlService extends Service {
     private void resetRotationState() {
         gestureActive = false;
         uiRotating = false;
+        lastRotationUiMs = 0L;
         accumRad = 0f;
         uiAccumRad = 0f;
         lastDirection = 0;
@@ -519,7 +524,8 @@ public class GestureControlService extends Service {
         }
         if (!gestureActive) {
             gestureActive = true;
-            uiRotating = true;
+            uiRotating = false;
+            lastRotationUiMs = 0L;
             smoothVx = nx;
             smoothVy = ny;
             lastAngleRad = (float) Math.atan2(ny, nx);
@@ -555,6 +561,13 @@ public class GestureControlService extends Service {
             if (accumRad > cap) accumRad = cap;
             if (accumRad < -cap) accumRad = -cap;
             if (Math.abs(delta) > 0.02f) lastDirection = delta > 0 ? 1 : -1;
+        }
+        // 悬浮提示只在真正产生旋转位移后出现，避免手刚摆出/身体晃动被误判成指向时闪一下
+        if (Math.abs(delta) >= 0.012f) {
+            lastRotationUiMs = now;
+            if (Math.abs(accumRad) >= 0.10f) uiRotating = true;
+        } else if (uiRotating && now - lastRotationUiMs > ROTATE_HUD_IDLE_MS) {
+            uiRotating = false;
         }
         if (accumRad >= STEP_RAD) {
             if (now - lastStepMs >= STEP_COOLDOWN_MS) {
@@ -828,7 +841,7 @@ public class GestureControlService extends Service {
                         + " media play/pause (held=" + held + "ms) ===");
                 return;
             }
-            palmHolding = pauseArmed;
+            palmHolding = pauseArmed && held >= PALM_SHOW_DELAY_MS;
             palmProgress = Math.min(1f, Math.max(0f, held / (float) PALM_HOLD_MS));
         } else {
             if (palmSinceMs >= 0 && now - palmLastSeenMs > PALM_RELEASE_GRACE_MS) {
@@ -1103,7 +1116,7 @@ public class GestureControlService extends Service {
 
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            // 空闲时整层透明不绘制，只在识别到手势/触发反馈时短暂出现
+            // 空闲时整层透明不绘制，只在真正识别到手势/触发反馈时短暂出现
             canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR);
             int w = getWidth();
             float d = getResources().getDisplayMetrics().density;
@@ -1112,34 +1125,17 @@ public class GestureControlService extends Service {
             boolean flash = !err && now - lastPauseTriggerAtMs < PAUSE_FLASH_MS;
             boolean holding = !err && palmHolding && !flash;
             boolean volShow = !err && lastTriggerAtMs > 0L && now - lastTriggerAtMs < VOLUME_CARD_MS;
-            boolean rotating = !err && !flash && !holding && !volShow && uiRotating;
+            boolean rotating = !err && !flash && !holding && !volShow && uiRotating
+                    && lastRotationUiMs > 0L && now - lastRotationUiMs < ROTATE_HUD_IDLE_MS;
             if (!err && !flash && !holding && !volShow && !rotating) return;
 
             float absAcc = Math.abs(uiAccumRad);
             float rotProgress = Math.max(0f, Math.min(1f, absAcc / STEP_RAD));
             int rotPct = Math.round(rotProgress * 100f);
+            boolean showRing = holding || rotating;
+            boolean showCheck = flash || volShow;
 
-            // ---- 状态胶囊（仅手势进行中 / 触发反馈时出现） ----
-            float pillH = 56f * d;
-            r.set(0, 0, w, pillH);
-            bgPaint.setStyle(Paint.Style.FILL);
-            bgPaint.setColor(Color.argb(222, 15, 23, 42));
-            canvas.drawRoundRect(r, pillH / 2f, pillH / 2f, bgPaint);
-            accentPaint.setStyle(Paint.Style.STROKE);
-            accentPaint.setStrokeWidth((flash ? 3f : 1.2f) * d);
-            accentPaint.setColor(err ? Color.argb(210, 252, 165, 165)
-                    : (flash ? Color.parseColor("#60A5FA") : Color.argb(130, 147, 197, 253)));
-            r.set(0.6f * d, 0.6f * d, w - 0.6f * d, pillH - 0.6f * d);
-            canvas.drawRoundRect(r, pillH / 2f, pillH / 2f, accentPaint);
-            accentPaint.setStyle(Paint.Style.FILL);
-
-            // 左侧圆形手势图标
-            float icx = 29f * d, icy = pillH / 2f, icr = 17f * d;
-            accentPaint.setColor(Color.argb(78, 43, 107, 255));
-            canvas.drawCircle(icx, icy, icr, accentPaint);
-            drawHand(canvas, icx, icy, 24f * d, Color.parseColor("#93C5FD"), 2.4f * d);
-
-            // 标题 + 副标题
+            // 先确定标题与副标题，再按文字宽度收窄胶囊，贴右上角，减小遮挡与醒目度
             String title, sub;
             if (err) {
                 title = "隔空手势 · 异常";
@@ -1167,20 +1163,57 @@ public class GestureControlService extends Service {
                             uiAccumRad >= 0f ? "+1" : "−1");
                 }
             }
+
+            float pillH = 56f * d;
+            float maxTextW = Math.max(60f * d, w - 53f * d - (showRing || showCheck ? 44f * d : 16f * d));
+            textPaint.setTextAlign(Paint.Align.LEFT);
+            textPaint.setFakeBoldText(true);
+            textPaint.setTextSize(13f * d);
+            float titleW = textPaint.measureText(title);
+            textPaint.setFakeBoldText(false);
+            textPaint.setTextSize(10.5f * d);
+            if (textPaint.measureText(sub) > maxTextW) {
+                int n = sub.length();
+                while (n > 1 && textPaint.measureText(sub.substring(0, n) + "…") > maxTextW) n--;
+                sub = sub.substring(0, n) + "…";
+            }
+            float subW = textPaint.measureText(sub);
+            float textW = Math.max(titleW, subW);
+            float trailing = showRing || showCheck ? 44f * d : 16f * d;
+            float pillW = Math.min(w, 53f * d + textW + trailing);
+            float pillLeft = w - pillW;
+
+            // ---- 状态胶囊（仅手势进行中 / 触发反馈时出现） ----
+            r.set(pillLeft, 0, w, pillH);
+            bgPaint.setStyle(Paint.Style.FILL);
+            bgPaint.setColor(Color.argb(210, 15, 23, 42));
+            canvas.drawRoundRect(r, pillH / 2f, pillH / 2f, bgPaint);
+            accentPaint.setStyle(Paint.Style.STROKE);
+            accentPaint.setStrokeWidth((flash ? 3f : 1.2f) * d);
+            accentPaint.setColor(err ? Color.argb(210, 252, 165, 165)
+                    : (flash ? Color.parseColor("#60A5FA") : Color.argb(130, 147, 197, 253)));
+            r.set(pillLeft + 0.6f * d, 0.6f * d, w - 0.6f * d, pillH - 0.6f * d);
+            canvas.drawRoundRect(r, pillH / 2f, pillH / 2f, accentPaint);
+            accentPaint.setStyle(Paint.Style.FILL);
+
+            // 左侧圆形手势图标
+            float icx = pillLeft + 29f * d, icy = pillH / 2f, icr = 17f * d;
+            accentPaint.setColor(Color.argb(78, 43, 107, 255));
+            canvas.drawCircle(icx, icy, icr, accentPaint);
+            drawHand(canvas, icx, icy, 24f * d, Color.parseColor("#93C5FD"), 2.4f * d);
+
+            // 标题 + 副标题
             textPaint.setTextAlign(Paint.Align.LEFT);
             textPaint.setFakeBoldText(true);
             textPaint.setTextSize(13f * d);
             textPaint.setColor(Color.WHITE);
-            canvas.drawText(title, 53f * d, 24f * d, textPaint);
+            canvas.drawText(title, pillLeft + 53f * d, 24f * d, textPaint);
             textPaint.setFakeBoldText(false);
             textPaint.setTextSize(10.5f * d);
             textPaint.setColor(err ? Color.parseColor("#FCA5A5") : Color.parseColor("#93C5FD"));
-            if (sub.length() > 26) sub = sub.substring(0, 26) + "…";
-            canvas.drawText(sub, 53f * d, 42f * d, textPaint);
+            canvas.drawText(sub, pillLeft + 53f * d, 42f * d, textPaint);
 
             // 右侧：保持/旋转进度环 或 触发对勾
-            boolean showRing = holding || rotating;
-            boolean showCheck = flash || volShow;
             if (showRing) {
                 float rcx = w - 25f * d, rcy = pillH / 2f, rr = 11.5f * d;
                 float prog = holding ? palmProgress : rotProgress;
