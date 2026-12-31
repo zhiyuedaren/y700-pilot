@@ -229,8 +229,8 @@ public class GestureControlService extends Service {
                             | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                     PixelFormat.TRANSLUCENT);
-            lp.gravity = Gravity.TOP | Gravity.END;
-            lp.x = dp(18);
+            lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+            lp.x = 0;
             lp.y = dp(84);
             windowManager.addView(overlayView, lp);
             Log.i(TAG, "Overlay added");
@@ -1135,7 +1135,7 @@ public class GestureControlService extends Service {
             boolean showRing = holding || rotating;
             boolean showCheck = flash || volShow;
 
-            // 先确定标题与副标题，再按文字宽度收窄胶囊，贴右上角，减小遮挡与醒目度
+            // 先确定标题与副标题，再按文字宽度收窄胶囊，居中显示在屏幕顶部
             String title, sub;
             if (err) {
                 title = "隔空手势 · 异常";
@@ -1181,10 +1181,11 @@ public class GestureControlService extends Service {
             float textW = Math.max(titleW, subW);
             float trailing = showRing || showCheck ? 44f * d : 16f * d;
             float pillW = Math.min(w, 53f * d + textW + trailing);
-            float pillLeft = w - pillW;
+            float pillLeft = (w - pillW) / 2f;
+            float pillRight = pillLeft + pillW;
 
-            // ---- 状态胶囊（仅手势进行中 / 触发反馈时出现） ----
-            r.set(pillLeft, 0, w, pillH);
+            // ---- 状态胶囊（仅手势进行中 / 触发反馈时出现，屏幕顶部居中） ----
+            r.set(pillLeft, 0, pillRight, pillH);
             bgPaint.setStyle(Paint.Style.FILL);
             bgPaint.setColor(Color.argb(210, 15, 23, 42));
             canvas.drawRoundRect(r, pillH / 2f, pillH / 2f, bgPaint);
@@ -1192,7 +1193,7 @@ public class GestureControlService extends Service {
             accentPaint.setStrokeWidth((flash ? 3f : 1.2f) * d);
             accentPaint.setColor(err ? Color.argb(210, 252, 165, 165)
                     : (flash ? Color.parseColor("#60A5FA") : Color.argb(130, 147, 197, 253)));
-            r.set(pillLeft + 0.6f * d, 0.6f * d, w - 0.6f * d, pillH - 0.6f * d);
+            r.set(pillLeft + 0.6f * d, 0.6f * d, pillRight - 0.6f * d, pillH - 0.6f * d);
             canvas.drawRoundRect(r, pillH / 2f, pillH / 2f, accentPaint);
             accentPaint.setStyle(Paint.Style.FILL);
 
@@ -1215,7 +1216,7 @@ public class GestureControlService extends Service {
 
             // 右侧：保持/旋转进度环 或 触发对勾
             if (showRing) {
-                float rcx = w - 25f * d, rcy = pillH / 2f, rr = 11.5f * d;
+                float rcx = pillRight - 25f * d, rcy = pillH / 2f, rr = 11.5f * d;
                 float prog = holding ? palmProgress : rotProgress;
                 accentPaint.setStyle(Paint.Style.STROKE);
                 accentPaint.setStrokeWidth(3f * d);
@@ -1232,7 +1233,7 @@ public class GestureControlService extends Service {
                         -90f, 360f * Math.max(0f, Math.min(1f, prog)), false, accentPaint);
                 accentPaint.setStyle(Paint.Style.FILL);
             } else if (showCheck) {
-                float rcx = w - 25f * d, rcy = pillH / 2f, rr = 12f * d;
+                float rcx = pillRight - 25f * d, rcy = pillH / 2f, rr = 12f * d;
                 accentPaint.setColor(Color.parseColor("#2B6BFF"));
                 canvas.drawCircle(rcx, rcy, rr, accentPaint);
                 iconPaint.setColor(Color.WHITE);
@@ -1244,9 +1245,11 @@ public class GestureControlService extends Service {
             // ---- 数字音量卡片（仅档位变化后短暂显示） ----
             if (volShow) {
                 float cardTop = 66f * d;
-                float cardLeft = w - 242f * d;
+                float cardW = 242f * d;
+                float cardLeft = (w - cardW) / 2f;
+                float cardRight = cardLeft + cardW;
                 float cardBottom = cardTop + 116f * d;
-                r.set(cardLeft, cardTop, w, cardBottom);
+                r.set(cardLeft, cardTop, cardRight, cardBottom);
                 bgPaint.setStyle(Paint.Style.FILL);
                 bgPaint.setColor(Color.argb(232, 15, 23, 42));
                 canvas.drawRoundRect(r, 16f * d, 16f * d, bgPaint);
@@ -1257,7 +1260,7 @@ public class GestureControlService extends Service {
                 accentPaint.setStyle(Paint.Style.FILL);
 
                 float x0 = cardLeft + 14f * d;
-                float x1 = w - 14f * d;
+                float x1 = cardRight - 14f * d;
                 textPaint.setTextAlign(Paint.Align.LEFT);
                 textPaint.setFakeBoldText(true);
                 textPaint.setTextSize(10.5f * d);
