@@ -14,6 +14,7 @@ import android.graphics.Color;
 import android.graphics.ImageFormat;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
+import android.graphics.PorterDuff;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.hardware.camera2.CameraAccessException;
@@ -142,6 +143,7 @@ public class GestureControlService extends Service {
     private volatile boolean handPresent = false;
     private volatile boolean pointing = false;
     private volatile boolean palmHolding = false;
+    private volatile boolean uiRotating = false;
     private volatile float palmProgress = 0f;
     private volatile float uiAngleRad = 0f;
     private volatile float uiAccumRad = 0f;
@@ -487,6 +489,7 @@ public class GestureControlService extends Service {
 
     private void resetRotationState() {
         gestureActive = false;
+        uiRotating = false;
         accumRad = 0f;
         uiAccumRad = 0f;
         lastDirection = 0;
@@ -516,6 +519,7 @@ public class GestureControlService extends Service {
         }
         if (!gestureActive) {
             gestureActive = true;
+            uiRotating = true;
             smoothVx = nx;
             smoothVy = ny;
             lastAngleRad = (float) Math.atan2(ny, nx);
@@ -1099,6 +1103,8 @@ public class GestureControlService extends Service {
 
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
+            // 空闲时整层透明不绘制，只在识别到手势/触发反馈时短暂出现
+            canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR);
             int w = getWidth();
             float d = getResources().getDisplayMetrics().density;
             long now = SystemClock.uptimeMillis();
@@ -1106,8 +1112,14 @@ public class GestureControlService extends Service {
             boolean flash = !err && now - lastPauseTriggerAtMs < PAUSE_FLASH_MS;
             boolean holding = !err && palmHolding && !flash;
             boolean volShow = !err && lastTriggerAtMs > 0L && now - lastTriggerAtMs < VOLUME_CARD_MS;
+            boolean rotating = !err && !flash && !holding && !volShow && uiRotating;
+            if (!err && !flash && !holding && !volShow && !rotating) return;
 
-            // ---- 状态胶囊 ----
+            float absAcc = Math.abs(uiAccumRad);
+            float rotProgress = Math.max(0f, Math.min(1f, absAcc / STEP_RAD));
+            int rotPct = Math.round(rotProgress * 100f);
+
+            // ---- 状态胶囊（仅手势进行中 / 触发反馈时出现） ----
             float pillH = 56f * d;
             r.set(0, 0, w, pillH);
             bgPaint.setStyle(Paint.Style.FILL);
@@ -1138,9 +1150,22 @@ public class GestureControlService extends Service {
             } else if (holding) {
                 title = "检测到手掌 · 保持中";
                 sub = "继续张掌约 0.3 秒";
+            } else if (volShow) {
+                String stepTitle = lastStepText == null ? "" : lastStepText;
+                if (stepTitle.startsWith("音量")) stepTitle = stepTitle.substring(2).trim();
+                if (stepTitle.isEmpty()) stepTitle = "已调节";
+                if ("+1".equals(stepTitle) || "−1".equals(stepTitle)) stepTitle = stepTitle + " 档";
+                title = "隔空音量 · " + stepTitle;
+                sub = "数字音量 · 不弹系统音量条";
             } else {
-                title = "隔空手势 · 监听中";
-                sub = "张掌 0.6s 暂停 · 食指转圈调音量";
+                title = "隔空音量 · 旋转中";
+                if (rotPct < 3) {
+                    sub = uiAccumRad >= 0f ? "顺时针转圈 → 音量 +1" : "逆时针转圈 → 音量 −1";
+                } else {
+                    sub = String.format(Locale.US, "%s转圈 %d%% → 音量 %s",
+                            uiAccumRad >= 0f ? "顺时针" : "逆时针", rotPct,
+                            uiAccumRad >= 0f ? "+1" : "−1");
+                }
             }
             textPaint.setTextAlign(Paint.Align.LEFT);
             textPaint.setFakeBoldText(true);
@@ -1153,19 +1178,27 @@ public class GestureControlService extends Service {
             if (sub.length() > 26) sub = sub.substring(0, 26) + "…";
             canvas.drawText(sub, 53f * d, 42f * d, textPaint);
 
-            // 右侧保持进度环 / 触发对勾
-            if (holding) {
+            // 右侧：保持/旋转进度环 或 触发对勾
+            boolean showRing = holding || rotating;
+            boolean showCheck = flash || volShow;
+            if (showRing) {
                 float rcx = w - 25f * d, rcy = pillH / 2f, rr = 11.5f * d;
+                float prog = holding ? palmProgress : rotProgress;
                 accentPaint.setStyle(Paint.Style.STROKE);
                 accentPaint.setStrokeWidth(3f * d);
                 accentPaint.setStrokeCap(Paint.Cap.ROUND);
                 accentPaint.setColor(Color.argb(90, 148, 163, 184));
                 canvas.drawCircle(rcx, rcy, rr, accentPaint);
-                accentPaint.setColor(Color.parseColor("#60A5FA"));
+                if (holding) {
+                    accentPaint.setColor(Color.parseColor("#60A5FA"));
+                } else {
+                    accentPaint.setColor(uiAccumRad >= 0f ? Color.parseColor("#60A5FA")
+                            : Color.parseColor("#FBBF24"));
+                }
                 canvas.drawArc(new RectF(rcx - rr, rcy - rr, rcx + rr, rcy + rr),
-                        -90f, 360f * Math.max(0f, Math.min(1f, palmProgress)), false, accentPaint);
+                        -90f, 360f * Math.max(0f, Math.min(1f, prog)), false, accentPaint);
                 accentPaint.setStyle(Paint.Style.FILL);
-            } else if (flash) {
+            } else if (showCheck) {
                 float rcx = w - 25f * d, rcy = pillH / 2f, rr = 12f * d;
                 accentPaint.setColor(Color.parseColor("#2B6BFF"));
                 canvas.drawCircle(rcx, rcy, rr, accentPaint);
@@ -1175,7 +1208,7 @@ public class GestureControlService extends Service {
                 canvas.drawLine(rcx - 1.5f * d, rcy + 3.5f * d, rcx + 5.5f * d, rcy - 3.5f * d, iconPaint);
             }
 
-            // ---- 数字音量卡片 ----
+            // ---- 数字音量卡片（仅档位变化后短暂显示） ----
             if (volShow) {
                 float cardTop = 66f * d;
                 float cardLeft = w - 242f * d;
@@ -1251,7 +1284,7 @@ public class GestureControlService extends Service {
                 textPaint.setTextAlign(Paint.Align.LEFT);
             }
 
-            if (holding || flash || volShow) postInvalidateDelayed(50);
+            if (holding || rotating || flash || volShow) postInvalidateDelayed(60);
         }
     }
 }
